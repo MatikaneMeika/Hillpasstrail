@@ -24,6 +24,7 @@
       speed: '时速',
       hintDrift: '手刹漂移',
       hintBoost: '氮气',
+      hintRadio: '电台',
       hintView: '视角',
       hintStage: '新赛道',
       hintPause: '设置',
@@ -53,6 +54,7 @@
         optDpr: '渲染倍率', optShadow: '阴影贴图精度', optSsr: '湿滑路面 SSR 反射', optKuw: '三渲二油画笔触',
         optLens: '镜头雨滴与光学', optBloom: 'HDR 电影泛光', optFilter: '画面色彩风格',
         masterVol: '主音量', engineVol: '引擎与低频排气', envVol: '环境风声与雨声', voiceVol: '英文领航音量',
+        radioVol: '车载电台 BGM', optRadio: '车载电台电源',
         spatialToggle: '空间混响与车厢隔音', optPaceVoice: '英文路书语音播报', optCallTiming: '路书提前量',
         optCam: '驾驶视角', optFov: '视野范围 (FOV)', optPaceHud: '屏幕极简路书指向', optHudSway: 'HUD 惯性微晃', optShowFps: '帧率常驻显示',
         optGameMode: '游戏模式', modeStage: '赛段竞速', modeCruise: '自由巡航', optMobileCtrl: '手机触控模式', optMobileAutoGas: '触控自动油门',
@@ -95,6 +97,7 @@
       speed: 'SPEED',
       hintDrift: 'DRIFT',
       hintBoost: 'BOOST',
+      hintRadio: 'RADIO',
       hintView: 'VIEW',
       hintStage: 'NEW STAGE',
       hintPause: 'MENU',
@@ -124,6 +127,7 @@
         optDpr: 'RENDER SCALE', optShadow: 'SHADOW MAP', optSsr: 'WET SSR REFLECTION', optKuw: 'PAINTERLY KUWAHARA',
         optLens: 'LENS OPTICS', optBloom: 'HDR BLOOM', optFilter: 'COLOR GRADE',
         masterVol: 'MASTER VOLUME', engineVol: 'ENGINE & BASS', envVol: 'ENVIRONMENT & NATURE', voiceVol: 'CO-DRIVER (EN)',
+        radioVol: 'CAR RADIO BGM', optRadio: 'FM RADIO POWER',
         spatialToggle: 'SPATIAL REVERB & CABIN', optPaceVoice: 'ENGLISH PACE NOTES', optCallTiming: 'PACE CALL TIMING',
         optCam: 'CAMERA VIEW', optFov: 'FIELD OF VIEW', optPaceHud: 'ON-SCREEN PACE BANNER', optHudSway: 'HUD INERTIAL SWAY', optShowFps: 'SHOW FPS COUNTER',
         optGameMode: 'GAME MODE', modeStage: 'RALLY STAGE', modeCruise: 'FREE CRUISE', optMobileCtrl: 'MOBILE TOUCH UI', optMobileAutoGas: 'TOUCH AUTO-GAS',
@@ -154,6 +158,7 @@
       speed: '速度',
       hintDrift: 'ドリフト',
       hintBoost: 'ブースト',
+      hintRadio: 'ラジオ',
       hintView: '視点',
       hintStage: '新ステージ',
       hintPause: '設定',
@@ -183,6 +188,7 @@
         optDpr: '解像度倍率', optShadow: 'シャドウ解像度', optSsr: '濡れ路面 SSR 反射', optKuw: '絵画調クワハラ処理',
         optLens: 'レンズ光学・水滴', optBloom: 'HDR ブルーム', optFilter: 'カラーグレーディング',
         masterVol: 'マスター音量', engineVol: 'エンジン＆重低音', envVol: '環境・自然音', voiceVol: 'コドライバー(EN)',
+        radioVol: 'カーラジオ BGM', optRadio: 'FM ラジオ電源',
         spatialToggle: '空間残響＆車内遮音', optPaceVoice: '英語ペースノート音声', optCallTiming: 'コールタイミング',
         optCam: 'カメラ視点', optFov: '視野角 (FOV)', optPaceHud: '画面ペースノート表示', optHudSway: 'HUD 慣性揺れ', optShowFps: 'FPS 常時表示',
         optGameMode: 'ゲームモード', modeStage: 'ラリー競技', modeCruise: 'フリー走行', optMobileCtrl: 'モバイル操作UI', optMobileAutoGas: 'オートアクセル',
@@ -859,22 +865,63 @@
       }
     }
 
+    playWallImpact(impactVel, surface) {
+      if (!this.ready || this.muted || !this.ctx || impactVel < 0.8) return;
+      try {
+        const now = this.ctx.currentTime;
+        const mag = Math.min(1.0, impactVel / 10.0);
+        // 1. Deep chassis thud (55-120 Hz punch)
+        const osc = this.ctx.createOscillator();
+        const g1 = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(115 + mag * 40, now);
+        osc.frequency.exponentialRampToValueAtTime(38, now + 0.14);
+        g1.gain.setValueAtTime((0.22 + mag * 0.32) * this.engineVol, now);
+        g1.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+        osc.connect(g1).connect(this.extLpf);
+        osc.onended = () => { try { osc.disconnect(); g1.disconnect(); } catch (_) {} };
+        osc.start(now); osc.stop(now + 0.19);
+        // 2. Metallic guardrail / embankment scrape burst
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.bufs.pink;
+        const f = this.ctx.createBiquadFilter();
+        f.type = 'bandpass';
+        f.frequency.setValueAtTime(surface === 'tarmac' ? 1150 : 680, now);
+        f.Q.value = 1.3;
+        const g2 = this.ctx.createGain();
+        g2.gain.setValueAtTime((0.12 + mag * 0.24) * this.envVol, now);
+        g2.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+        src.connect(f).connect(g2).connect(this.extLpf);
+        g2.connect(this.reverb);
+        src.onended = () => { try { src.disconnect(); f.disconnect(); g2.disconnect(); } catch (_) {} };
+        src.start(now); src.stop(now + 0.24);
+      } catch (_) {}
+    }
+
     _dispatchUtterance(item) {
       if (!item || !this.voiceOn || this.muted || this.isPaused || !window.speechSynthesis) {
         this._speechBusy = false;
+        if (this._onSpeechState) this._onSpeechState(false);
         return false;
       }
       try {
-        const u = new SpeechSynthesisUtterance(item.phrase);
+        const phrase = (typeof item.getPhrase === 'function') ? item.getPhrase() : item.phrase;
+        if (!phrase) {
+          this._speechBusy = false;
+          if (this._onSpeechState) this._onSpeechState(false);
+          return false;
+        }
+        const u = new SpeechSynthesisUtterance(phrase);
         u.lang = 'en-US';
         const voice = this._pickEnglishVoice();
         if (voice) u.voice = voice;
-        const sp = typeof item.speedMs === 'number' ? item.speedMs : 28;
-        u.rate = Math.max(1.12, Math.min(1.34, 1.12 + Math.max(0, sp - 24) * 0.007));
+        const sp = (typeof item.getSpeedMs === 'function') ? item.getSpeedMs() : (typeof item.speedMs === 'number' ? item.speedMs : 28);
+        u.rate = Math.max(1.12, Math.min(1.42, 1.10 + Math.max(0, sp - 20) * 0.009));
         u.pitch = 0.96;
-        u.volume = Math.max(0, Math.min(1, 0.82 * this.voiceVol * this.masterVol));
+        u.volume = Math.max(0, Math.min(1, 0.84 * this.voiceVol * this.masterVol));
         this._currentUtterance = u; // Keep strong ref so Chromium GC never kills onend
         this._speechBusy = true;
+        if (this._onSpeechState) this._onSpeechState(true);
         if (this._speechWatchdog) clearTimeout(this._speechWatchdog);
         const finish = () => {
           if (this._currentUtterance !== u) return;
@@ -885,36 +932,40 @@
           this._pendingSpeech = null;
           if (next && !this.isPaused && !this.muted && this.voiceOn) {
             if (!next.expiresAt || performance.now() < next.expiresAt) {
-              this._dispatchUtterance(next);
+              if (this._dispatchUtterance(next)) return;
             }
           }
+          if (this._onSpeechState) this._onSpeechState(false);
         };
         u.onend = finish;
         u.onerror = finish;
         // Watchdog in case browser misses onend event
-        this._speechWatchdog = setTimeout(finish, 3600);
+        this._speechWatchdog = setTimeout(finish, 3400);
         window.speechSynthesis.speak(u);
         return true;
       } catch (_) {
         this._speechBusy = false;
+        if (this._onSpeechState) this._onSpeechState(false);
         return false;
       }
     }
 
-    speakPaceNote(englishPhrase, priority, speedMs) {
-      // Safe 1-slot Co-Driver dispatcher: never calls cancel()+speak() in the same tick!
-      if (!this.voiceOn || this.muted || this.isPaused || !englishPhrase || !window.speechSynthesis) return false;
-      const item = { phrase: englishPhrase, speedMs, expiresAt: performance.now() + 2600 };
+    speakPaceNote(englishPhraseOrSpec, priority, speedMs) {
+      // Safe 1-slot Co-Driver dispatcher with dispatch-time live phrase evaluation
+      if (!this.voiceOn || this.muted || this.isPaused || !englishPhraseOrSpec || !window.speechSynthesis) return false;
+      const item = (typeof englishPhraseOrSpec === 'object')
+        ? Object.assign({ expiresAt: performance.now() + 2400 }, englishPhraseOrSpec)
+        : { phrase: englishPhraseOrSpec, speedMs, expiresAt: performance.now() + 2400 };
       const busy = !!(this._speechBusy || window.speechSynthesis.speaking || window.speechSynthesis.pending);
       if (busy) {
         if (priority) {
-          // Urgent danger/hairpin: cancel current speech, wait 65ms for Chrome/Edge flush, then speak
+          // Urgent danger/hairpin: cancel current speech, wait 60ms for Chrome/Edge flush, then speak
           this.cancelPaceVoice();
           this._speechBusy = true;
           this._speechFlushTimer = setTimeout(() => {
             this._speechFlushTimer = null;
             this._dispatchUtterance(item);
-          }, 65);
+          }, 60);
           return true;
         }
         // Normal call while busy: replace single pending slot (zero queue pileup!)
@@ -1136,24 +1187,39 @@
       this.bannerEnabled = true;
       this.timing = 'normal'; // 'early' | 'normal' | 'late'
       this._calledIds = new Set();
+      this._calledHistory = [];
       this._events = [];
       this._lastScanS = -999;
+      this._lastScanSpeed = 0;
       this._lastSpokenTime = -99;
       this._stopTimer = 0;
       this._spokenCount = 0;
       this._lastSpokenPhrase = '';
+      this._prevSpeedMs = 0;
+      this._accelMs2 = 0;
+      this._smoothLookaheadM = 160;
       this._active = {
         key: 'straight', call: 'FLAT OUT', mod: '', dist: 100,
-        sev: 'fast', icon: 'straight', spokenText: '', voiceLang: 'en-US', bannerVisible: false,
+        sev: 'fast', icon: 'straight', dirCode: '', grade: 6, vSafe: 50,
+        overspeed: false, tta: 9.9, progress: 0,
+        nextCall: '', nextDist: 0, nextIcon: '', nextChained: false,
+        spokenText: '', voiceLang: 'en-US', bannerVisible: false,
         lookaheadM: 0, eventCount: 0, spokenCount: 0,
       };
-      this._elBanner = document.getElementById('paceBanner');
-      this._elSvg    = document.getElementById('paceArrowSvg');
-      this._elCall   = document.getElementById('paceCall');
-      this._elMod    = document.getElementById('paceMod');
-      this._elDist   = document.getElementById('paceDist');
-      this._lastIcon = '';
-      this._lastSev  = '';
+      this._elBanner    = document.getElementById('paceBanner');
+      this._elSvg       = document.getElementById('paceArrowSvg');
+      this._elCall      = document.getElementById('paceCall');
+      this._elMod       = document.getElementById('paceMod');
+      this._elDist      = document.getElementById('paceDist');
+      this._elProg      = document.getElementById('paceProgFill');
+      this._elNextCard  = document.getElementById('paceNextCard');
+      this._elNextSvg   = document.getElementById('paceNextSvg');
+      this._elNextTag   = document.getElementById('paceNextTag');
+      this._elNextCall  = document.getElementById('paceNextCall');
+      this._lastIcon    = '';
+      this._lastSev     = '';
+      this._lastNextIco = '';
+      this._lastNextSev = '';
     }
 
     setTiming(mode) {
@@ -1163,25 +1229,33 @@
     setBannerEnabled(on) {
       this.bannerEnabled = !!on;
       if (this._elBanner) this._elBanner.classList.toggle('hidden-opt', !this.bannerEnabled);
+      if (this._elNextCard) this._elNextCard.classList.toggle('hidden-opt', !this.bannerEnabled);
     }
 
     reset() {
       this._calledIds.clear();
+      this._calledHistory = [];
       this._events = [];
       this._lastScanS = -999;
+      this._lastScanSpeed = 0;
       this._lastSpokenTime = -99;
       this._stopTimer = 0;
       this._spokenCount = 0;
       this._lastSpokenPhrase = '';
+      this._prevSpeedMs = 0;
+      this._accelMs2 = 0;
+      this._smoothLookaheadM = 160;
       this.audio.cancelPaceVoice();
     }
 
-    // Parse continuous upcoming spline into discrete Rally Corner & Hazard Events
+    // Parse continuous upcoming spline into discrete Rally Corner & Hazard Events (4m resolution)
+    // Coordinate contract (track_ground.js): fwd=[sin(yaw),0,cos(yaw)], right=[-cos(yaw),0,sin(yaw)]
+    // => dyaw/ds > 0 bends toward +X which is LEFT; dyaw/ds < 0 bends toward -X which is RIGHT!
     _scanTrackEvents(car, track, horizonM) {
       const wrap = (a) => { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; };
-      const step = 8;
-      const startS = Math.floor(car.s / step) * step;
-      const endS = startS + horizonM;
+      const step = 4;
+      const startS = Math.floor(Math.max(0, car.s - 8) / step) * step;
+      const endS = startS + horizonM + 16;
       const pts = [];
       for (let s = startS; s <= endS; s += step) {
         const sp = track.sampleAtS(s);
@@ -1191,7 +1265,7 @@
         const wet = (sp.seg && sp.seg.surfMode === 0) ? (sp.seg.wet || 0) : 0;
         pts.push({ s, yaw: sp.yaw || 0, pitch: sp.pitch || 0, tf, bf, wet });
       }
-      if (pts.length < 5) return [];
+      if (pts.length < 8) return [];
 
       const events = [];
 
@@ -1201,45 +1275,52 @@
         if (cur.tf > 0.35 && prev.tf <= 0.35) {
           events.push({
             id: `tun_${Math.round(cur.s / 24)}`,
-            kind: 'hazard', sStart: cur.s, sApex: cur.s + 16, sEnd: cur.s + 40,
-            call: 'TUNNEL', mod: 'KEEP CENTER', sev: 'hazard', icon: 'tunnel',
+            kind: 'hazard', grade: 5, dirCode: '', vSafe: 36,
+            sStart: cur.s, sApex: cur.s + 14, sEnd: cur.s + 40,
+            call: 'TUNNEL', shortCall: 'TUNNEL', mod: 'KEEP CENTER', sev: 'hazard', icon: 'tunnel',
             phraseCore: 'tunnel, keep center', priority: 3,
           });
         } else if (cur.bf > 0.35 && prev.bf <= 0.35) {
           events.push({
             id: `brg_${Math.round(cur.s / 24)}`,
-            kind: 'hazard', sStart: cur.s, sApex: cur.s + 16, sEnd: cur.s + 40,
-            call: 'BRIDGE', mod: 'NARROW', sev: 'hazard', icon: 'bridge',
+            kind: 'hazard', grade: 4, dirCode: '', vSafe: 33,
+            sStart: cur.s, sApex: cur.s + 14, sEnd: cur.s + 40,
+            call: 'BRIDGE', shortCall: 'BRIDGE', mod: 'NARROW', sev: 'hazard', icon: 'bridge',
             phraseCore: 'narrow bridge', priority: 3,
           });
         } else if (cur.wet >= 0.80 && prev.wet < 0.78) {
           events.push({
             id: `wat_${Math.round(cur.s / 24)}`,
-            kind: 'hazard', sStart: cur.s, sApex: cur.s + 12, sEnd: cur.s + 30,
-            call: 'WATER SPLASH', mod: 'CAUTION', sev: 'hazard', icon: 'water',
+            kind: 'hazard', grade: 4, dirCode: '', vSafe: 31,
+            sStart: cur.s, sApex: cur.s + 12, sEnd: cur.s + 28,
+            call: 'WATER SPLASH', shortCall: 'SPLASH', mod: 'CAUTION', sev: 'hazard', icon: 'water',
             phraseCore: 'water splash', priority: 2,
           });
         }
       }
 
-      // B. Compute signed yaw-rate (curvature) per 8m step and cluster contiguous bends into discrete Corner Events
+      // B. Signed curvature (rad/m) with light 3-tap binomial smoothing to reject micro-jitter
+      const rawCurv = new Array(pts.length).fill(0);
+      for (let i = 1; i < pts.length - 1; i++) {
+        rawCurv[i] = wrap(pts[i + 1].yaw - pts[i - 1].yaw) / (2 * step);
+      }
       const curv = new Array(pts.length).fill(0);
       for (let i = 1; i < pts.length - 1; i++) {
-        curv[i] = wrap(pts[i + 1].yaw - pts[i - 1].yaw) / (2 * step); // rad/m
+        curv[i] = 0.25 * rawCurv[i - 1] + 0.5 * rawCurv[i] + 0.25 * rawCurv[i + 1];
       }
 
-      const K_ENTER = 0.0028; // ~0.11 rad over 40m (catches fast 6-grade sweepers too!)
+      const K_ENTER = 0.0026;
       let i = 1;
       while (i < pts.length - 2) {
         if (Math.abs(curv[i]) < K_ENTER) { i++; continue; }
         const sign = curv[i] >= 0 ? 1 : -1;
         let j = i;
         let sumYaw = 0, peakK = 0, peakIdx = i, firstHalfK = 0, secondHalfK = 0, crestFlag = false;
-        while (j < pts.length - 1 && (curv[j] * sign > K_ENTER * 0.45)) {
+        while (j < pts.length - 1 && (curv[j] * sign > K_ENTER * 0.42)) {
           const ak = Math.abs(curv[j]);
           sumYaw += ak * step;
           if (ak > peakK) { peakK = ak; peakIdx = j; }
-          if (j > 0 && pts[j - 1].pitch > 0.045 && pts[j].pitch < -0.015) crestFlag = true;
+          if (j > 0 && pts[j - 1].pitch > 0.042 && pts[j].pitch < -0.012) crestFlag = true;
           j++;
         }
         const len = Math.max(step, (j - i) * step);
@@ -1247,33 +1328,34 @@
         for (let m = i; m < mid; m++) firstHalfK = Math.max(firstHalfK, Math.abs(curv[m]));
         for (let m = mid; m < j; m++) secondHalfK = Math.max(secondHalfK, Math.abs(curv[m]));
 
-        // Classify corner by combined peak curvature & total turn angle (real rally 1-6 + Hairpin scale)
+        // Classify corner on authentic 1-6 + Hairpin scale with safe entry speeds (m/s)
         const metric = Math.max(sumYaw, peakK * 36.0);
         if (metric > 0.095) {
-          const dir = sign > 0 ? 'RIGHT' : 'LEFT';
-          const dirWord = sign > 0 ? 'right' : 'left';
-          const dirCode = sign > 0 ? 'R' : 'L';
-          let grade = 6, sev = 'fast', icon = `fast_${dirCode}`, call = `6 ${dir}`, phraseCore = `six ${dirWord}`, prio = 1;
+          // RH Y-up: positive dyaw/ds turns LEFT, negative dyaw/ds turns RIGHT
+          const dir = sign > 0 ? 'LEFT' : 'RIGHT';
+          const dirWord = sign > 0 ? 'left' : 'right';
+          const dirCode = sign > 0 ? 'L' : 'R';
+          let grade = 6, vSafe = 49.0, sev = 'fast', icon = `fast_${dirCode}`, call = `6 ${dir}`, shortCall = `6${dirCode}`, phraseCore = `six ${dirWord}`, prio = 1;
           if (metric > 1.05 || peakK > 0.032) {
-            grade = 0; sev = 'danger'; icon = `hairpin_${dirCode}`; call = `HAIRPIN ${dir}`; phraseCore = `hairpin ${dirWord}, caution`; prio = 4;
+            grade = 0; vSafe = 15.5; sev = 'danger'; icon = `hairpin_${dirCode}`; call = `HAIRPIN ${dir}`; shortCall = `HP${dirCode}`; phraseCore = `hairpin ${dirWord}, caution`; prio = 4;
           } else if (metric > 0.72 || peakK > 0.022) {
-            grade = 1; sev = 'danger'; icon = `sharp_${dirCode}`; call = `1 ${dir}`; phraseCore = `one ${dirWord}, caution`; prio = 4;
+            grade = 1; vSafe = 19.5; sev = 'danger'; icon = `sharp_${dirCode}`; call = `1 ${dir}`; shortCall = `1${dirCode}`; phraseCore = `one ${dirWord}, caution`; prio = 4;
           } else if (metric > 0.50 || peakK > 0.015) {
-            grade = 2; sev = 'sharp'; icon = `sharp_${dirCode}`; call = `2 ${dir}`; phraseCore = `two ${dirWord}`; prio = 3;
+            grade = 2; vSafe = 24.5; sev = 'sharp'; icon = `sharp_${dirCode}`; call = `2 ${dir}`; shortCall = `2${dirCode}`; phraseCore = `two ${dirWord}`; prio = 3;
           } else if (metric > 0.34 || peakK > 0.0105) {
-            grade = 3; sev = 'sharp'; icon = `med_${dirCode}`; call = `3 ${dir}`; phraseCore = `three ${dirWord}`; prio = 2;
+            grade = 3; vSafe = 29.5; sev = 'sharp'; icon = `med_${dirCode}`; call = `3 ${dir}`; shortCall = `3${dirCode}`; phraseCore = `three ${dirWord}`; prio = 2;
           } else if (metric > 0.21 || peakK > 0.0068) {
-            grade = 4; sev = 'medium'; icon = `med_${dirCode}`; call = `4 ${dir}`; phraseCore = `four ${dirWord}`; prio = 2;
+            grade = 4; vSafe = 34.5; sev = 'medium'; icon = `med_${dirCode}`; call = `4 ${dir}`; shortCall = `4${dirCode}`; phraseCore = `four ${dirWord}`; prio = 2;
           } else if (metric > 0.14) {
-            grade = 5; sev = 'fast'; icon = `fast_${dirCode}`; call = `5 ${dir}`; phraseCore = `five ${dirWord}`; prio = 1;
+            grade = 5; vSafe = 40.5; sev = 'fast'; icon = `fast_${dirCode}`; call = `5 ${dir}`; shortCall = `5${dirCode}`; phraseCore = `five ${dirWord}`; prio = 1;
           }
 
           let mod = '';
-          const tightens = secondHalfK > firstHalfK * 1.35 && secondHalfK > 0.006;
-          const opens = firstHalfK > secondHalfK * 1.45 && firstHalfK > 0.008;
-          if (tightens) { mod = 'TIGHTENS'; phraseCore += ', tightens'; }
-          else if (crestFlag) { mod = 'OVER CREST'; phraseCore += ', over crest'; }
-          else if (len >= 108) { mod = 'LONG'; phraseCore += ', long'; }
+          const tightens = secondHalfK > firstHalfK * 1.32 && secondHalfK > 0.006;
+          const opens = firstHalfK > secondHalfK * 1.42 && firstHalfK > 0.008;
+          if (tightens) { mod = 'TIGHTENS'; phraseCore += ', tightens'; vSafe = Math.max(14.0, vSafe - 2.5); }
+          else if (crestFlag) { mod = 'OVER CREST'; phraseCore += ', over crest'; vSafe = Math.max(15.0, vSafe - 2.0); }
+          else if (len >= 104) { mod = 'LONG'; phraseCore += ', long'; }
           else if (opens) { mod = 'OPENS'; phraseCore += ', opens'; }
           else if (grade <= 1) { mod = 'CAUTION'; }
 
@@ -1281,29 +1363,30 @@
           const sApex = pts[peakIdx].s;
           const sEnd = pts[Math.min(pts.length - 1, j)].s;
           events.push({
-            id: `c_${grade}_${dirCode}_${Math.round(sApex / 28)}`,
-            kind: 'corner', grade, dirCode, sStart, sApex, sEnd,
-            call, mod, sev, icon, phraseCore, priority: prio,
+            id: `c_${grade}_${dirCode}_${Math.round(sApex / 16)}`,
+            kind: 'corner', grade, dirCode, vSafe, sStart, sApex, sEnd,
+            call, shortCall, mod, sev, icon, phraseCore, priority: prio,
           });
         }
         i = j + 1;
       }
 
-      // C. Detect standalone sharp crests if no corner is within 30m
+      // C. Detect standalone sharp crests if no corner is within 28m
       for (let k = 2; k < pts.length - 2; k++) {
-        const drop = pts[k - 1].pitch - pts[k + 1].pitch;
-        if (drop > 0.11) {
+        const drop = pts[k - 2].pitch - pts[k + 2].pitch;
+        if (drop > 0.105) {
           const sC = pts[k].s;
-          const nearCorner = events.some((e) => Math.abs(e.sStart - sC) < 32);
+          const nearCorner = events.some((e) => Math.abs(e.sStart - sC) < 28);
           if (!nearCorner) {
             events.push({
-              id: `crest_${Math.round(sC / 32)}`,
-              kind: 'crest', sStart: sC, sApex: sC + 10, sEnd: sC + 24,
-              call: 'CREST', mod: 'KEEP CENTER', sev: 'medium', icon: 'crest',
+              id: `crest_${Math.round(sC / 24)}`,
+              kind: 'crest', grade: 4, dirCode: '', vSafe: 33.0,
+              sStart: sC, sApex: sC + 10, sEnd: sC + 24,
+              call: 'CREST', shortCall: 'CREST', mod: 'KEEP CENTER', sev: 'medium', icon: 'crest',
               phraseCore: 'over crest, keep center', priority: 2,
             });
           }
-          k += 4;
+          k += 6;
         }
       }
 
@@ -1317,32 +1400,45 @@
       this._lastSimTime = simTime;
       if (!this._calledHistory) this._calledHistory = [];
 
-      // 0. Debounced Stop Cutoff: silence co-driver cleanly if stopped (< 12.6 km/h for > 0.35s)
-      if (speedMs < 3.5) {
+      // Smoothed longitudinal acceleration for speed-change anticipation (boosting / heavy braking)
+      const instAccel = (speedMs - this._prevSpeedMs) / dtSim;
+      this._prevSpeedMs = speedMs;
+      this._accelMs2 += (Math.max(-22, Math.min(22, instAccel)) - this._accelMs2) * Math.min(1, dtSim * 6.0);
+
+      // 0. Debounced Stop Cutoff: silence co-driver cleanly if stopped (< 10.8 km/h for > 0.35s)
+      if (speedMs < 3.0) {
         this._stopTimer += dtSim;
         if (this._stopTimer > 0.35) {
           this.audio.cancelPaceVoice();
           this._active = {
             key: 'stopped', call: 'STAND BY', mod: '', dist: 0,
-            sev: 'fast', icon: 'straight', spokenText: '', voiceLang: 'en-US', bannerVisible: false,
+            sev: 'fast', icon: 'straight', dirCode: '', grade: 6, vSafe: 50,
+            overspeed: false, tta: 9.9, progress: 0,
+            nextCall: '', nextDist: 0, nextIcon: '', nextChained: false,
+            spokenText: '', voiceLang: 'en-US', bannerVisible: false,
             lookaheadM: 0, eventCount: this._events.length, spokenCount: this._spokenCount,
           };
-          if (this._elBanner) this._elBanner.classList.remove('visible');
+          if (this._elBanner) this._elBanner.classList.remove('visible', 'overspeed');
+          if (this._elNextCard) this._elNextCard.classList.remove('visible');
           return this._active;
         }
       } else {
         this._stopTimer = 0;
       }
 
-      // Lead time in seconds (authentic rally co-driver cadence)
-      const leadSec = this.timing === 'early' ? 4.8 : (this.timing === 'late' ? 2.5 : 3.6);
-      const lookaheadM = Math.max(130, Math.min(340, Math.round(speedMs * leadSec + 68)));
+      // Kinematic speed-adaptive lookahead (compensates for acceleration + braking distance)
+      const leadSec = this.timing === 'early' ? 4.9 : (this.timing === 'late' ? 2.6 : 3.7);
+      const vPred = Math.max(8.0, Math.min(60.0, speedMs + this._accelMs2 * 0.60));
+      const aBrake = 15.5 * (0.65 + 0.35 * (car.gripFactor || 0.85));
+      const targetLookaheadM = Math.max(65, Math.min(340, vPred * leadSec + 34));
+      this._smoothLookaheadM += (targetLookaheadM - this._smoothLookaheadM) * Math.min(1, dtSim * 4.5);
+      const lookaheadM = Math.round(this._smoothLookaheadM);
 
-      // Refresh track event list every ~14m of travel (fast & stable IDs)
-      if (Math.abs(car.s - this._lastScanS) >= 14 || this._events.length === 0) {
+      // Refresh track event list every ~6m of travel or on rapid speed jump (> 6 m/s)
+      if (Math.abs(car.s - this._lastScanS) >= 6 || Math.abs(speedMs - this._lastScanSpeed) >= 6 || this._events.length === 0) {
         this._lastScanS = car.s;
-        this._events = this._scanTrackEvents(car, track, Math.max(260, lookaheadM + 90));
-        // Prune ONLY passed events without ever wiping active upcoming IDs!
+        this._lastScanSpeed = speedMs;
+        this._events = this._scanTrackEvents(car, track, Math.max(240, lookaheadM + 100));
         if (this._calledIds.size > 90) {
           const liveIds = new Set(this._events.map((e) => e.id));
           for (const oldId of this._calledIds) { if (!liveIds.has(oldId)) this._calledIds.delete(oldId); }
@@ -1352,60 +1448,97 @@
         }
       }
 
-      // Upcoming unpassed events (still before apex + 6m)
-      const upcoming = this._events.filter((e) => e.sApex + 6 > car.s);
+      // Upcoming unpassed events (retire primary slightly before apex exit so next corner swaps in crisply)
+      const upcoming = this._events.filter((e) => e.sApex + 2 > car.s);
       const nextEv = upcoming[0] || null;
+      const secondEv = upcoming[1] || null;
 
-      // 1. Speech Trigger: find the earliest uncalled event inside TTA lead window (spatial dedup prevents boundary double-calls!)
-      const wasCalled = (e) => this._calledIds.has(e.id) || this._calledHistory.some((h) => h.kind === e.kind && h.dirCode === e.dirCode && Math.abs(h.sApex - e.sApex) < 30);
+      // 1. Speech Trigger: kinematic TTA + braking-distance anticipation + live dispatch-time distance
+      const wasCalled = (e) => this._calledIds.has(e.id) || this._calledHistory.some((h) => h.kind === e.kind && h.dirCode === e.dirCode && Math.abs(h.sApex - e.sApex) < 24);
       const markCalled = (e) => { this._calledIds.add(e.id); this._calledHistory.push({ kind: e.kind, dirCode: e.dirCode, sApex: e.sApex }); };
-      const effSpeed = Math.max(14, speedMs);
       for (let idx = 0; idx < upcoming.length; idx++) {
         const ev = upcoming[idx];
         if (wasCalled(ev)) continue;
         const dist = ev.sStart - car.s;
-        if (dist < 14) {
-          // Already inside this corner — skip calling it late
+        if (dist < 10) {
           markCalled(ev);
           continue;
         }
-        const tta = dist / effSpeed;
-        const triggerWindow = leadSec + (ev.priority >= 3 ? 0.65 : 0.0);
-        if (tta <= triggerWindow && dist <= lookaheadM) {
-          const distRound = Math.max(20, Math.round(dist / 10) * 10);
-          let phrase = `${distRound}, ${ev.phraseCore}`;
-
+        const dBrake = Math.max(0, (vPred * vPred - ev.vSafe * ev.vSafe) / (2 * aBrake));
+        const prioBonusSec = ev.priority >= 3 ? 0.65 : 0.0;
+        const triggerDist = Math.max(
+          30,
+          Math.min(340, Math.max(vPred * (leadSec + prioBonusSec) + 14, dBrake + vPred * 1.75))
+        );
+        if (dist <= triggerDist) {
           // Real co-driver chaining: if next corner starts within 48m of this corner's exit, chain with "into ..."
           const chained = upcoming[idx + 1];
-          if (chained && !wasCalled(chained) && (chained.sStart - ev.sEnd) <= 48 && (chained.sStart - ev.sStart) <= 135) {
-            phrase += `, into ${chained.phraseCore}`;
-            markCalled(chained);
-          }
-
+          const hasChain = !!(chained && !wasCalled(chained) && (chained.sStart - ev.sEnd) <= 48 && (chained.sStart - ev.sStart) <= 135);
+          if (hasChain) markCalled(chained);
           markCalled(ev);
-          this._lastSpokenTime = simTime;
-          this._spokenCount++;
-          this._lastSpokenPhrase = phrase;
-          this.audio.speakPaceNote(phrase, ev.priority >= 4, speedMs);
+
+          const buildLivePhrase = () => {
+            const liveD = ev.sStart - (car.s || 0);
+            if (liveD < 8) return ''; // Stale — already inside corner, drop cleanly
+            const distRound = Math.max(10, Math.round(liveD / 10) * 10);
+            const curSpd = Math.max(0, car.speed || 0);
+            const needBrake = ev.grade <= 2 && curSpd > ev.vSafe + 6.5;
+            let p = needBrake ? `caution, ${distRound}, ${ev.phraseCore}` : `${distRound}, ${ev.phraseCore}`;
+            if (hasChain) p += `, into ${chained.phraseCore}`;
+            this._lastSpokenPhrase = p;
+            return p;
+          };
+
+          const previewPhrase = buildLivePhrase();
+          if (previewPhrase) {
+            this._lastSpokenTime = simTime;
+            this._spokenCount++;
+            this.audio.speakPaceNote({
+              getPhrase: buildLivePhrase,
+              getSpeedMs: () => Math.max(0, car.speed || 0),
+              speedMs,
+            }, ev.priority >= 4, speedMs);
+          }
           break;
         }
-        // Events are sorted by sStart, so no need to check further out
         break;
       }
 
-      // 2. On-Screen Manga Pace Signpost: always display the immediate next upcoming event with live ticking distance
+      // 2. On-Screen Dual-Stage Manga Pace Signpost
       let note;
-      if (nextEv && (nextEv.sStart - car.s) <= lookaheadM) {
-        const liveDist = Math.max(10, Math.round(Math.max(0, nextEv.sStart - car.s) / 10) * 10);
+      if (nextEv && (nextEv.sStart - car.s) <= Math.max(lookaheadM, 85)) {
+        const rawDist = Math.max(0, nextEv.sStart - car.s);
+        const liveDist = rawDist < 10 ? 0 : Math.round(rawDist / 10) * 10;
+        const tta = rawDist / Math.max(6.0, speedMs);
+        const dBrakeHud = Math.max(0, (speedMs * speedMs - nextEv.vSafe * nextEv.vSafe) / (2 * aBrake));
+        const overspeed = nextEv.grade <= 3 && speedMs > nextEv.vSafe + 4.8 && rawDist <= Math.max(48, dBrakeHud * 1.45 + 24);
+        const progress = Math.max(0, Math.min(1, 1.0 - rawDist / Math.max(45, lookaheadM)));
+        const modText = overspeed ? (nextEv.mod ? `BRAKE • ${nextEv.mod}` : 'BRAKE!') : nextEv.mod;
+
+        let nextCall = '', nextDist = 0, nextIcon = '', nextSev = 'medium', nextChained = false;
+        if (secondEv && (secondEv.sStart - nextEv.sEnd) <= 85 && (secondEv.sStart - car.s) <= lookaheadM + 75) {
+          nextChained = (secondEv.sStart - nextEv.sEnd) <= 45;
+          nextDist = Math.max(10, Math.round(Math.max(0, secondEv.sStart - nextEv.sEnd) / 10) * 10);
+          nextCall = `${secondEv.shortCall} • ${nextDist}m`;
+          nextIcon = secondEv.icon;
+          nextSev = secondEv.sev;
+        }
+
         note = {
-          key: nextEv.id, call: nextEv.call, mod: nextEv.mod,
+          key: nextEv.id, call: nextEv.call, mod: modText,
           dist: liveDist, sev: nextEv.sev, icon: nextEv.icon,
+          dirCode: nextEv.dirCode, grade: nextEv.grade, vSafe: nextEv.vSafe,
+          overspeed, tta: Number(tta.toFixed(2)), progress: Number(progress.toFixed(3)),
+          nextCall, nextDist, nextIcon, nextSev, nextChained,
           spokenText: this._lastSpokenPhrase,
         };
       } else {
         note = {
           key: 'flat_out', call: 'FLAT OUT', mod: '', dist: 100,
-          sev: 'fast', icon: 'straight', spokenText: this._lastSpokenPhrase,
+          sev: 'fast', icon: 'straight', dirCode: '', grade: 6, vSafe: 50,
+          overspeed: false, tta: 9.9, progress: 0,
+          nextCall: '', nextDist: 0, nextIcon: '', nextSev: 'fast', nextChained: false,
+          spokenText: this._lastSpokenPhrase,
         };
       }
 
@@ -1417,6 +1550,7 @@
 
       if (this._elBanner) {
         this._elBanner.classList.toggle('visible', show);
+        this._elBanner.classList.toggle('overspeed', show && !!note.overspeed);
         if (this._lastSev !== note.sev) {
           this._lastSev = note.sev;
           this._elBanner.setAttribute('data-sev', note.sev);
@@ -1427,13 +1561,469 @@
         }
         if (this._elCall && this._elCall.textContent !== note.call) this._elCall.textContent = note.call;
         if (this._elMod && this._elMod.textContent !== note.mod) this._elMod.textContent = note.mod;
-        const dStr = `${note.dist}m`;
+        const dStr = note.dist > 0 ? `${note.dist}m` : 'NOW';
         if (this._elDist && this._elDist.textContent !== dStr) this._elDist.textContent = dStr;
+        if (this._elProg) this._elProg.style.width = `${Math.round(note.progress * 100)}%`;
+      }
+      if (this._elNextCard) {
+        const showNext = show && !!note.nextCall;
+        this._elNextCard.classList.toggle('visible', showNext);
+        if (showNext) {
+          if (this._lastNextSev !== note.nextSev) {
+            this._lastNextSev = note.nextSev;
+            this._elNextCard.setAttribute('data-sev', note.nextSev);
+          }
+          if (this._elNextSvg && this._lastNextIco !== note.nextIcon) {
+            this._lastNextIco = note.nextIcon;
+            this._elNextSvg.innerHTML = PACE_SVG[note.nextIcon] || PACE_SVG.straight;
+          }
+          const tag = note.nextChained ? 'INTO' : 'NEXT';
+          if (this._elNextTag && this._elNextTag.textContent !== tag) this._elNextTag.textContent = tag;
+          if (this._elNextCall && this._elNextCall.textContent !== note.nextCall) this._elNextCall.textContent = note.nextCall;
+        }
       }
       return this._active;
     }
 
     getState() { return Object.assign({}, this._active); }
+  }
+
+  // =========================================================================
+  // 3B. PROCEDURAL WEBAUDIO CAR RADIO BGM ENGINE + MANGA FM TUNER CONTROLLER
+  //     (4 Curated Zero-Dep Synth Stations, FM Static Sweep, Voice Ducking,
+  //      Tunnel Reception Static, Spring Needle & 7-Bar Spectrum Visualizer)
+  // =========================================================================
+  const RADIO_STATIONS = [
+    {
+      freq: 88.4, name: 'PASSWAVE', genre: 'TOUGE SYNTH • 118 BPM', bpm: 118, swing: 0.0,
+      chords: [[50, 53, 57, 60], [46, 50, 53, 57], [48, 52, 55, 57], [45, 48, 52, 55]],
+      bass: [38, 38, 45, 38, 34, 34, 41, 34, 36, 36, 43, 36, 33, 33, 40, 33],
+      lead: [69, 0, 72, 74, 0, 72, 69, 65, 67, 0, 69, 72, 0, 69, 67, 64],
+      kick: [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0],
+      snare: [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0],
+      hat: [0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1],
+      padType: 'sawtooth', bassType: 'sawtooth', leadType: 'triangle', cutoff: 1350,
+    },
+    {
+      freq: 94.8, name: 'GRAVEL LO-FI', genre: 'ALPINE CHILL • 86 BPM', bpm: 86, swing: 0.045,
+      chords: [[53, 57, 60, 64], [50, 53, 57, 60], [43, 46, 50, 53], [48, 52, 55, 58]],
+      bass: [41, 0, 0, 41, 38, 0, 0, 38, 43, 0, 0, 43, 36, 0, 43, 36],
+      lead: [69, 0, 0, 65, 67, 0, 64, 0, 62, 0, 65, 0, 64, 0, 60, 0],
+      kick: [1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0],
+      snare: [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0],
+      hat: [1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 1],
+      padType: 'triangle', bassType: 'sine', leadType: 'sine', cutoff: 960,
+    },
+    {
+      freq: 101.2, name: 'TOUGE TURBO', genre: 'ARCADE EURO • 136 BPM', bpm: 136, swing: 0.0,
+      chords: [[57, 60, 64, 67], [53, 57, 60, 64], [55, 59, 62, 67], [52, 56, 59, 64]],
+      bass: [45, 57, 45, 57, 41, 53, 41, 53, 43, 55, 43, 55, 40, 52, 40, 52],
+      lead: [69, 72, 76, 72, 74, 72, 69, 67, 69, 72, 76, 79, 76, 74, 72, 71],
+      kick: [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0],
+      snare: [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1],
+      hat: [0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0],
+      padType: 'sawtooth', bassType: 'sawtooth', leadType: 'sawtooth', cutoff: 1950,
+    },
+    {
+      freq: 106.6, name: 'DRIFT FUNK', genre: 'CITY GROOVE • 112 BPM', bpm: 112, swing: 0.025,
+      chords: [[52, 55, 59, 62], [45, 49, 52, 55], [50, 54, 57, 61], [47, 51, 54, 57]],
+      bass: [40, 0, 40, 43, 0, 45, 47, 0, 38, 0, 38, 42, 0, 45, 47, 43],
+      lead: [71, 0, 74, 0, 76, 74, 71, 0, 69, 0, 71, 74, 0, 71, 69, 67],
+      kick: [1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 0, 0],
+      snare: [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0],
+      hat: [1, 1, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1, 0, 1, 0],
+      padType: 'triangle', bassType: 'triangle', leadType: 'triangle', cutoff: 1550,
+    },
+  ];
+
+  function midiToHz(m) { return 440 * Math.pow(2, (m - 69) / 12); }
+
+  class CarRadioEngine {
+    constructor(audio) {
+      this.audio = audio;
+      this.enabled = true;
+      this.stationIdx = 0;
+      this.volume = 0.72;
+      this.tuningTimer = 0;
+      this._ducking = false;
+      this._tunnelStatic = 0;
+      this._nodesReady = false;
+      this._step = 0;
+      this._bar = 0;
+      this._nextStepTime = 0;
+      this._beatEnergy = 0;
+      this._eqLevels = [0.22, 0.28, 0.35, 0.30, 0.26, 0.20, 0.16];
+      this._tuneTimeout = null;
+
+      try {
+        const savedOn = localStorage.getItem('hpt_radio_on');
+        if (savedOn === '0' || savedOn === '1') this.enabled = savedOn === '1';
+        const savedIdxRaw = localStorage.getItem('hpt_radio_idx');
+        if (savedIdxRaw !== null && savedIdxRaw !== '') {
+          const savedIdx = Number(savedIdxRaw);
+          if (Number.isInteger(savedIdx) && savedIdx >= 0 && savedIdx < RADIO_STATIONS.length) this.stationIdx = savedIdx;
+        }
+        const savedVolRaw = localStorage.getItem('hpt_radio_vol_v2');
+        if (savedVolRaw !== null && savedVolRaw !== '') {
+          const savedVol = Number(savedVolRaw);
+          if (Number.isFinite(savedVol) && savedVol >= 0 && savedVol <= 1) this.volume = savedVol;
+        }
+      } catch (_) {}
+
+      this._elDeck    = document.getElementById('radioDeck');
+      this._elFreq    = document.getElementById('radioFreq');
+      this._elStation = document.getElementById('radioStation');
+      this._elGenre   = document.getElementById('radioGenre');
+      this._elNeedle  = document.getElementById('radioNeedle');
+      this._elEqBars  = document.querySelectorAll('#radioEq i');
+
+      if (this.audio) {
+        this.audio._onSpeechState = (speaking) => { this._setDucking(!!speaking); };
+      }
+      this._syncUI(true);
+    }
+
+    _busTargetGain() { return this.enabled ? this.volume * 1.18 : 0.0; }
+
+    _ensureNodes() {
+      if (this._nodesReady || !this.audio || !this.audio.ready || !this.audio.ctx) return this._nodesReady;
+      const ctx = this.audio.ctx;
+      this._bus = ctx.createGain();
+      this._bus.gain.value = this._busTargetGain();
+
+      // Warm analog radio soft-saturator + presence lift so BGM cuts cleanly above engine rumble
+      this._radioShaper = ctx.createWaveShaper();
+      this._radioShaper.curve = this.audio._makeSoftClipCurve();
+
+      this._toneLpf = ctx.createBiquadFilter();
+      this._toneLpf.type = 'lowpass';
+      this._toneLpf.frequency.value = 5400;
+      this._toneLpf.Q.value = 0.7;
+
+      this._presenceEq = ctx.createBiquadFilter();
+      this._presenceEq.type = 'peaking';
+      this._presenceEq.frequency.value = 1850;
+      this._presenceEq.Q.value = 0.85;
+      this._presenceEq.gain.value = 3.2;
+
+      this._cabinEq = ctx.createBiquadFilter();
+      this._cabinEq.type = 'peaking';
+      this._cabinEq.frequency.value = 280;
+      this._cabinEq.Q.value = 0.9;
+      this._cabinEq.gain.value = 2.4;
+
+      this._duckGain = ctx.createGain();
+      this._duckGain.gain.value = 1.0;
+
+      this._bus
+        .connect(this._radioShaper)
+        .connect(this._toneLpf)
+        .connect(this._presenceEq)
+        .connect(this._cabinEq)
+        .connect(this._duckGain)
+        .connect(this.audio.masterGain);
+
+      // Continuous pink-noise FM static channel (for tuning sweep & tunnel interference)
+      this._staticSrc = ctx.createBufferSource();
+      this._staticSrc.buffer = this.audio.bufs.pink;
+      this._staticSrc.loop = true;
+      this._staticBpf = ctx.createBiquadFilter();
+      this._staticBpf.type = 'bandpass';
+      this._staticBpf.frequency.value = 1850;
+      this._staticBpf.Q.value = 1.6;
+      this._staticGain = ctx.createGain();
+      this._staticGain.gain.value = 0.0;
+      this._staticSrc.connect(this._staticBpf).connect(this._staticGain).connect(this._duckGain);
+      this._staticSrc.start();
+
+      this._nextStepTime = ctx.currentTime + 0.05;
+      this._nodesReady = true;
+      return true;
+    }
+
+    _setDucking(on) {
+      this._ducking = !!on;
+      if (!this._nodesReady || !this.audio.ctx) return;
+      const t = this.audio.ctx.currentTime;
+      this._duckGain.gain.setTargetAtTime(this._ducking ? 0.54 : 1.0, t, 0.09);
+    }
+
+    _triggerTuningSweep() {
+      this.tuningTimer = 0.34;
+      if (this._elDeck) {
+        this._elDeck.classList.add('is-tuning');
+        if (this._tuneTimeout) clearTimeout(this._tuneTimeout);
+        this._tuneTimeout = setTimeout(() => {
+          this._tuneTimeout = null;
+          if (this._elDeck) this._elDeck.classList.remove('is-tuning');
+        }, 340);
+      }
+      if (!this._ensureNodes()) return;
+      const t = this.audio.ctx.currentTime;
+      this._staticBpf.frequency.cancelScheduledValues(t);
+      this._staticBpf.frequency.setValueAtTime(920, t);
+      this._staticBpf.frequency.exponentialRampToValueAtTime(3200, t + 0.14);
+      this._staticBpf.frequency.exponentialRampToValueAtTime(1550, t + 0.30);
+      this._staticGain.gain.cancelScheduledValues(t);
+      this._staticGain.gain.setValueAtTime(0.001, t);
+      this._staticGain.gain.linearRampToValueAtTime(0.18 * this.volume, t + 0.04);
+      this._staticGain.gain.exponentialRampToValueAtTime(0.0008, t + 0.31);
+    }
+
+    setEnabled(on, silent) {
+      const next = !!on;
+      const changed = next !== this.enabled;
+      this.enabled = next;
+      try { localStorage.setItem('hpt_radio_on', this.enabled ? '1' : '0'); } catch (_) {}
+      if (this.enabled && !silent) {
+        this.audio.ensureUnlocked();
+        this._ensureNodes();
+        if (this._nodesReady) this._nextStepTime = this.audio.ctx.currentTime + 0.04;
+        if (changed) this._triggerTuningSweep();
+      }
+      if (this._nodesReady && this.audio.ctx) {
+        const t = this.audio.ctx.currentTime;
+        this._bus.gain.setTargetAtTime(this._busTargetGain(), t, 0.06);
+      }
+      this._syncUI(false);
+      return this.enabled;
+    }
+
+    toggle() { return this.setEnabled(!this.enabled, false); }
+
+    setVolume(vol) {
+      this.volume = Math.max(0, Math.min(1, Number(vol) || 0));
+      try { localStorage.setItem('hpt_radio_vol_v2', String(this.volume)); } catch (_) {}
+      if (this._nodesReady && this.audio.ctx && this.enabled) {
+        this._bus.gain.setTargetAtTime(this._busTargetGain(), this.audio.ctx.currentTime, 0.05);
+      }
+      return this.volume;
+    }
+
+    tune(deltaOrIdx, isAbsolute) {
+      const n = RADIO_STATIONS.length;
+      if (!this.enabled) this.enabled = true;
+      if (isAbsolute) {
+        this.stationIdx = ((Math.round(deltaOrIdx) % n) + n) % n;
+      } else {
+        const step = deltaOrIdx >= 0 ? 1 : -1;
+        this.stationIdx = (this.stationIdx + step + n) % n;
+      }
+      this._step = 0;
+      this._bar = 0;
+      try {
+        localStorage.setItem('hpt_radio_on', '1');
+        localStorage.setItem('hpt_radio_idx', String(this.stationIdx));
+      } catch (_) {}
+      this.audio.ensureUnlocked();
+      this._ensureNodes();
+      if (this._nodesReady) {
+        const t = this.audio.ctx.currentTime;
+        this._nextStepTime = t + 0.10;
+        this._bus.gain.setTargetAtTime(this._busTargetGain(), t, 0.05);
+      }
+      this._triggerTuningSweep();
+      this._syncUI(false);
+      return this.getState();
+    }
+
+    _syncUI(instant) {
+      const st = RADIO_STATIONS[this.stationIdx] || RADIO_STATIONS[0];
+      if (this._elDeck) {
+        this._elDeck.classList.toggle('is-off', !this.enabled);
+      }
+      if (this._elFreq) {
+        this._elFreq.textContent = this.enabled ? st.freq.toFixed(1) : 'OFF [B]';
+      }
+      if (this._elStation) this._elStation.textContent = st.name;
+      if (this._elGenre) this._elGenre.textContent = st.genre;
+      if (this._elNeedle) {
+        const pct = Math.max(4, Math.min(96, ((st.freq - 87.5) / 20.5) * 100));
+        if (instant) {
+          this._elNeedle.style.transition = 'none';
+          this._elNeedle.style.left = `${pct.toFixed(1)}%`;
+          void this._elNeedle.offsetWidth;
+          this._elNeedle.style.transition = '';
+        } else {
+          this._elNeedle.style.left = `${pct.toFixed(1)}%`;
+        }
+      }
+      if (!this.enabled && this._elEqBars) {
+        for (let i = 0; i < this._elEqBars.length; i++) this._elEqBars[i].style.height = '18%';
+      }
+    }
+
+    _scheduleStep(st, stepIdx, barIdx, t) {
+      const ctx = this.audio.ctx;
+      const stepDur = 60 / st.bpm / 4;
+
+      // 1. Analog Punch Kick
+      if (st.kick[stepIdx]) {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(132, t);
+        osc.frequency.exponentialRampToValueAtTime(44, t + 0.11);
+        g.gain.setValueAtTime(0.56, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.19);
+        osc.connect(g).connect(this._bus);
+        osc.onended = () => { try { osc.disconnect(); g.disconnect(); } catch (_) {} };
+        osc.start(t); osc.stop(t + 0.20);
+        this._beatEnergy = Math.min(1.0, this._beatEnergy + 0.65);
+      }
+
+      // 2. Crisp Snare / Rim
+      if (st.snare[stepIdx]) {
+        const src = ctx.createBufferSource();
+        src.buffer = this.audio.bufs.white;
+        const f = ctx.createBiquadFilter();
+        f.type = 'bandpass'; f.frequency.value = st.bpm < 100 ? 1550 : 2250; f.Q.value = 0.85;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.30, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + (st.bpm < 100 ? 0.11 : 0.15));
+        src.connect(f).connect(g).connect(this._bus);
+        src.onended = () => { try { src.disconnect(); f.disconnect(); g.disconnect(); } catch (_) {} };
+        src.start(t); src.stop(t + 0.17);
+        this._beatEnergy = Math.min(1.0, this._beatEnergy + 0.45);
+      }
+
+      // 3. Hi-Hat
+      if (st.hat[stepIdx]) {
+        const src = ctx.createBufferSource();
+        src.buffer = this.audio.bufs.white;
+        const f = ctx.createBiquadFilter();
+        f.type = 'highpass'; f.frequency.value = 6800;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.115, t);
+        g.gain.exponentialRampToValueAtTime(0.0008, t + 0.048);
+        src.connect(f).connect(g).connect(this._bus);
+        src.onended = () => { try { src.disconnect(); f.disconnect(); g.disconnect(); } catch (_) {} };
+        src.start(t); src.stop(t + 0.058);
+      }
+
+      // 4. Driving Bassline
+      const bNote = st.bass[stepIdx];
+      if (bNote > 0) {
+        const osc = ctx.createOscillator();
+        const f = ctx.createBiquadFilter();
+        const g = ctx.createGain();
+        osc.type = st.bassType;
+        osc.frequency.setValueAtTime(midiToHz(bNote), t);
+        f.type = 'lowpass'; f.frequency.setValueAtTime(st.bassType === 'sawtooth' ? 680 : 420, t);
+        g.gain.setValueAtTime(0.36, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + stepDur * 1.48);
+        osc.connect(f).connect(g).connect(this._bus);
+        osc.onended = () => { try { osc.disconnect(); f.disconnect(); g.disconnect(); } catch (_) {} };
+        osc.start(t); osc.stop(t + stepDur * 1.58);
+      }
+
+      // 5. Poly Chord Pad / Electric Piano Stabs on bar start & syncopated hits
+      if (stepIdx === 0 || (st.bpm < 120 && stepIdx === 8) || (st.bpm >= 120 && stepIdx === 6)) {
+        const chord = st.chords[barIdx % st.chords.length];
+        const dur = stepIdx === 0 ? stepDur * 7.5 : stepDur * 4.5;
+        for (let ci = 0; ci < chord.length; ci++) {
+          const osc = ctx.createOscillator();
+          const f = ctx.createBiquadFilter();
+          const g = ctx.createGain();
+          osc.type = st.padType;
+          osc.frequency.setValueAtTime(midiToHz(chord[ci]), t);
+          osc.detune.value = (ci % 2 === 0 ? -4.5 : 4.5);
+          f.type = 'lowpass'; f.frequency.setValueAtTime(st.cutoff * 1.35, t);
+          g.gain.setValueAtTime(0.001, t);
+          g.gain.linearRampToValueAtTime(0.095, t + 0.022);
+          g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+          osc.connect(f).connect(g).connect(this._bus);
+          osc.onended = () => { try { osc.disconnect(); f.disconnect(); g.disconnect(); } catch (_) {} };
+          osc.start(t); osc.stop(t + dur + 0.04);
+        }
+      }
+
+      // 6. Melodic Lead / Arp Hook
+      const lNote = st.lead[stepIdx];
+      if (lNote > 0 && (barIdx % 2 === 0 || stepIdx % 2 === 0)) {
+        const osc = ctx.createOscillator();
+        const f = ctx.createBiquadFilter();
+        const g = ctx.createGain();
+        osc.type = st.leadType;
+        osc.frequency.setValueAtTime(midiToHz(lNote), t);
+        f.type = 'lowpass'; f.frequency.setValueAtTime(st.cutoff * 1.65, t);
+        g.gain.setValueAtTime(0.001, t);
+        g.gain.linearRampToValueAtTime(0.145, t + 0.010);
+        g.gain.exponentialRampToValueAtTime(0.0008, t + stepDur * 1.75);
+        osc.connect(f).connect(g).connect(this._bus);
+        osc.onended = () => { try { osc.disconnect(); f.disconnect(); g.disconnect(); } catch (_) {} };
+        osc.start(t); osc.stop(t + stepDur * 1.85);
+      }
+    }
+
+    update(dt, env, camMode) {
+      if (this.tuningTimer > 0) this.tuningTimer = Math.max(0, this.tuningTimer - dt);
+      this._beatEnergy = Math.max(0, this._beatEnergy - dt * 3.8);
+
+      // Guard against stuck ducking if browser SpeechSynthesis silently drops onend
+      if (this._ducking && (!window.speechSynthesis || !window.speechSynthesis.speaking)) {
+        this._setDucking(false);
+      }
+
+      const st = RADIO_STATIONS[this.stationIdx] || RADIO_STATIONS[0];
+      const activeAudio = this.enabled && !this.audio.muted && !this.audio.isPaused;
+
+      if (activeAudio && this.audio.ready && this._ensureNodes()) {
+        const ctx = this.audio.ctx;
+        const now = ctx.currentTime;
+        // Cockpit cabin warmth + subtle tunnel FM static (brighter, clearer stereo presence)
+        const tun = env ? (env.tunnel || 0) : 0;
+        this._toneLpf.frequency.setTargetAtTime(camMode === 'cockpit' ? (6400 - tun * 2200) : (5200 - tun * 1800), now, 0.12);
+        this._cabinEq.gain.setTargetAtTime(camMode === 'cockpit' ? 3.4 : 1.6, now, 0.12);
+        if (this.tuningTimer <= 0.01) {
+          const tunNoise = tun > 0.38 ? ((tun - 0.38) * 0.08 * this.volume) : 0.0;
+          this._staticGain.gain.setTargetAtTime(tunNoise, now, 0.14);
+        }
+
+        // Lookahead step scheduler (120ms horizon)
+        if (this._nextStepTime < now - 0.25) this._nextStepTime = now + 0.02;
+        const stepDur = 60 / st.bpm / 4;
+        let guard = 0;
+        while (this._nextStepTime < now + 0.12 && guard < 6) {
+          const swingOff = (this._step % 2 === 1) ? st.swing * stepDur : 0;
+          this._scheduleStep(st, this._step, this._bar, this._nextStepTime + swingOff);
+          this._nextStepTime += stepDur;
+          this._step = (this._step + 1) % 16;
+          if (this._step === 0) this._bar = (this._bar + 1) % 4;
+          guard++;
+        }
+      }
+
+      // Live 7-bar Spectrum Equalizer animation
+      if (this._elEqBars && this._elEqBars.length && this.enabled) {
+        const phase = (performance.now() * 0.001) * (st.bpm / 60) * Math.PI * 2;
+        const energy = this.audio.muted ? 0.12 : (this.tuningTimer > 0 ? 0.85 : (0.32 + this._beatEnergy * 0.62));
+        for (let i = 0; i < this._elEqBars.length; i++) {
+          const wave = this.tuningTimer > 0
+            ? (0.25 + 0.72 * Math.abs(Math.sin(phase * 3.7 + i * 2.1)))
+            : (0.22 + 0.74 * Math.abs(Math.sin(phase * (0.5 + i * 0.17) + i * 0.9)) * energy);
+          const pct = Math.round(Math.max(14, Math.min(100, wave * 100)));
+          this._elEqBars[i].style.height = `${pct}%`;
+        }
+      }
+    }
+
+    getState() {
+      const st = RADIO_STATIONS[this.stationIdx] || RADIO_STATIONS[0];
+      return {
+        enabled: this.enabled,
+        stationIdx: this.stationIdx,
+        stationCount: RADIO_STATIONS.length,
+        freq: st.freq,
+        station: st.name,
+        genre: st.genre,
+        bpm: st.bpm,
+        volume: Number(this.volume.toFixed(2)),
+        busGain: Number(this._busTargetGain().toFixed(2)),
+        tuning: this.tuningTimer > 0,
+        ducking: this._ducking,
+      };
+    }
   }
 
   // =========================================================================
@@ -1456,6 +2046,7 @@
       const fx = new PV.RainFX(gl, textures);
       const audio = new RallyAudio();
       const paceNotes = new PaceNoteEngine(audio);
+      const radio = new CarRadioEngine(audio);
       const gameplay = new PV.GameplayController();
       gameplay.setMode(gameplay.mode, car);
       let mobileCtrl = null;
@@ -1592,6 +2183,10 @@
         setToggle('fhSpatialToggle', audio.spatialEnabled);
         updateAudioBtn(audio.muted);
         setToggle('optPaceVoice', audio.voiceOn);
+        setToggle('optRadioToggle', radio.enabled);
+        const elRadVol = document.getElementById('fhRadioVol');
+        if (elRadVol) elRadVol.value = String(Math.round(radio.volume * 100));
+        setTxt('fhRadioVolVal', `${Math.round(radio.volume * 100)}%`);
         setToggle('optPaceHud', paceNotes.bannerEnabled);
         setToggle('optHudSway', hudSwayEnabled);
         setToggle('optShowFps', showFpsEnabled);
@@ -1644,6 +2239,7 @@
         setTxt('lblSpeed', d.speed);
         setTxt('hintDrift', d.hintDrift);
         setTxt('hintBoost', d.hintBoost);
+        setTxt('hintRadio', d.hintRadio);
         setTxt('hintView', d.hintView);
         setTxt('hintStage', d.hintStage);
         setTxt('hintPause', d.hintPause);
@@ -1683,6 +2279,7 @@
         setTxt('lblOptFilter', u.optFilter);
         setTxt('fhLblMasterVol', u.masterVol); setTxt('fhLblEngineVol', u.engineVol);
         setTxt('fhLblEnvVol', u.envVol); setTxt('fhLblVoiceVol', u.voiceVol);
+        setTxt('fhLblRadioVol', u.radioVol); setTxt('lblOptRadio', u.optRadio);
         setTxt('fhLblSpatial', u.spatialToggle); setTxt('lblOptPaceVoice', u.optPaceVoice);
         setTxt('lblOptCallTiming', u.optCallTiming);
         setTxt('lblOptCam', u.optCam); setTxt('lblOptFov', u.optFov);
@@ -1919,6 +2516,24 @@
         setTxt('fhVoiceVolVal', `${v}%`);
         audio.setVolumes(undefined, undefined, undefined, v / 100);
       });
+      const elRadioVol = document.getElementById('fhRadioVol');
+      if (elRadioVol) elRadioVol.addEventListener('input', () => {
+        const v = Number(elRadioVol.value) || 0;
+        setTxt('fhRadioVolVal', `${v}%`);
+        radio.setVolume(v / 100);
+      });
+      const elRadioTg = document.getElementById('optRadioToggle');
+      if (elRadioTg) elRadioTg.addEventListener('click', () => {
+        radio.toggle();
+        audio.playUiSound('select');
+        syncSettingsUI();
+      });
+      const elRadioPwr = document.getElementById('radioPwrBtn');
+      const elRadioPrev = document.getElementById('radioPrevBtn');
+      const elRadioNext = document.getElementById('radioNextBtn');
+      if (elRadioPwr) elRadioPwr.addEventListener('click', () => { radio.toggle(); syncSettingsUI(); elRadioPwr.blur(); });
+      if (elRadioPrev) elRadioPrev.addEventListener('click', () => { radio.tune(-1, false); syncSettingsUI(); elRadioPrev.blur(); });
+      if (elRadioNext) elRadioNext.addEventListener('click', () => { radio.tune(1, false); syncSettingsUI(); elRadioNext.blur(); });
       const elAudioTg = document.getElementById('fhAudioToggle');
       if (elAudioTg) elAudioTg.addEventListener('click', () => {
         const m = audio.toggle();
@@ -2073,6 +2688,9 @@
         if (e.code === 'KeyC' && !e.repeat) applyTimeUI(timeOrder[(timeOrder.indexOf(PV.LIGHT.timeKey) + 1) % timeOrder.length]);
         if (e.code === 'KeyF' && !e.repeat) applyFilterUI(filterOrder[(filterOrder.indexOf(PV.LIGHT.filterKey) + 1) % filterOrder.length]);
         if (e.code === 'KeyV' && !e.repeat) applyCamModeUI(camMode === 'chase' ? 'cockpit' : 'chase');
+        if (e.code === 'KeyB' && !e.repeat) { radio.toggle(); syncSettingsUI(); }
+        if (e.code === 'BracketLeft' && !e.repeat) { radio.tune(-1, false); syncSettingsUI(); }
+        if (e.code === 'BracketRight' && !e.repeat) { radio.tune(1, false); syncSettingsUI(); }
       });
       window.addEventListener('keyup', (e) => { keys[e.code] = false; });
       window.addEventListener('resize', () => { renderer.resize(window.innerWidth, window.innerHeight); pauseNeedsRender = true; });
@@ -2117,7 +2735,7 @@
         const sp = track.sampleAtS(car.s);
         const spAhead = track.sampleAtS(car.s + 16.0);
         const roadYaw = sp ? sp.yaw : car.yaw;
-        const targetYaw = roadYaw + car.driftAngle * 0.22;
+        const targetYaw = roadYaw + (car.headingErr || 0) * 0.44 + (car.driftAngle || 0) * 0.14;
         const targetPitch = sp ? (sp.pitch || 0) : (car.pitch || 0);
         if (snap) {
           smoothCamYaw = targetYaw;
@@ -2143,7 +2761,7 @@
         }
 
         const speedFrac = Math.min(1, car.speed / 38.0);
-        const targetShake = speedFrac * (0.014 + (car.inPuddle ? 0.010 : 0.0) + Math.abs(car.driftAngle) * 0.018);
+        const targetShake = speedFrac * (0.014 + (car.inPuddle ? 0.010 : 0.0) + (car.onVerge ? 0.022 : 0.0) + Math.abs(car.driftAngle) * 0.018) + (car.impactShake || 0) * 0.095;
         smoothShake = snap ? targetShake : (smoothShake + (targetShake - smoothShake) * (1.0 - Math.exp(-8.0 * dt)));
         const shX = Math.sin(simTime * 34.0) * smoothShake;
         const shY = Math.cos(simTime * 47.0) * smoothShake * 0.80;
@@ -2379,7 +2997,12 @@
         fx.update(dt, car, renderer.quality.rainScale);
         gameplay.update(dt, car, track, simTime, audio, currentLang);
         const env = track.getAcousticEnv ? track.getAcousticEnv(car.s, _acousticEnv) : _acousticEnv;
+        if (car.wallImpactVel > 0.8) {
+          audio.playWallImpact(car.wallImpactVel, car.surfaceType);
+          car.wallImpactVel = 0;
+        }
         audio.update(car, env, camMode, dt);
+        radio.update(dt, env, camMode);
         // Calibrated Silky Filmic Eye-Adaptation (dual-stage low-pass filtered, ZERO sudden flashbang!)
         const tunNow = track.tunnelFactor ? track.tunnelFactor(car.s) : 0.0;
         const targetSceneLum = 1.0 - tunNow * 0.72;
@@ -2507,7 +3130,14 @@
             boosting: !!car.boosting,
             lat: Number((car.lat || 0).toFixed(2)),
             inPuddle: car.inPuddle,
+            onVerge: !!car.onVerge,
+            speedKmh: Math.round((car.speed || 0) * 3.6),
+            headingDeg: Number(((car.headingErr || 0) * 180 / Math.PI).toFixed(1)),
             slipDeg: Number((car.driftAngle * 180 / Math.PI).toFixed(1)),
+            gripFactor: Number((car.gripFactor || 0.85).toFixed(2)),
+            understeer: Number((car.understeer || 0).toFixed(2)),
+            weightShift: Number((car.weightShift || 0).toFixed(2)),
+            surfaceType: car.surfaceType || 'gravel',
             fps, frames: frameCount, nanCount,
             simTime: Number(simTime.toFixed(1)),
           };
@@ -2540,6 +3170,9 @@
         getLanguage() { return currentLang; },
         getAudioState() { return audio.getState(); },
         getPaceNote() { return paceNotes.getState(); },
+        getRadioState() { return radio.getState(); },
+        setRadioEnabled(on) { const res = radio.setEnabled(!!on, false); syncSettingsUI(); return res; },
+        tuneRadio(deltaOrIdx, isAbs) { const res = radio.tune(deltaOrIdx, !!isAbs); syncSettingsUI(); return res; },
         setAudioMuted(m) { const res = audio.setMuted(m); updateAudioBtn(res); return res; },
         setCustomGraphics(key, val) { renderer.setCustomOption(key, val); syncSettingsUI(); renderFrame(); return renderer.getEffectiveGraphics(); },
         testOriginShift() {
@@ -2597,7 +3230,7 @@
           if (fx.clear) fx.clear();
           paceNotes.reset();
           car.s = typeof carS === 'number' ? carS : 48.0;
-          car.lat = 0.0; car.speed = 35.8; car.driftAngle = 0.0;
+          car.lat = 0.0; car.speed = 35.8; car.vLong = 35.8; car.vLat = 0.0; car.headingErr = 0.0; car.yawRate = 0.0; car.driftAngle = 0.0;
           car.step(0.016, { steer: 0, throttle: 0, brake: 0, handbrake: false, boost: false }, track);
           updateCamera(0.016, true);
           updateHUD();

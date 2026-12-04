@@ -1261,7 +1261,9 @@
           vec3 V = normalize(uCamPos - vWorldPos);
           vec3 albedo = vec3(0.14, 0.16, 0.19);
           vec3 emissive = vec3(0.0);
-          float rough = 0.55, metal = 0.10, clearcoat = 0.08, outAlpha = 1.0;
+          // Write semantic alpha 0.82 for opaque cockpit parts so frame_post.js protects cockpit from
+          // world crease-ink & radial speed motion blur shimmer (glass mid==19/20 overrides outAlpha below).
+          float rough = 0.55, metal = 0.10, clearcoat = 0.08, outAlpha = 0.82;
 
           if (mid == 0) {
             // Flocked anti-glare rally dashboard charcoal micro-grain
@@ -1269,13 +1271,13 @@
             albedo = vec3(0.16, 0.18, 0.21) + grain;
             rough = 0.90; metal = 0.0; clearcoat = 0.0;
           } else if (mid == 1) {
-            // Fine 2x2 Twill Motorsport Carbon Fiber weave
-            vec2 cUv = (vUv * 88.0) + vec2(vLocalPos.x + vLocalPos.z, vLocalPos.y) * 62.0;
-            float cx = floor(cUv.x), cy = floor(cUv.y);
-            float diag = mod(cx + cy, 4.0);
-            float weave = step(diag, 1.5);
-            albedo = mix(vec3(0.052, 0.058, 0.068), vec3(0.118, 0.130, 0.148), weave * 0.65);
-            rough = mix(0.26, 0.42, weave); metal = 0.18; clearcoat = 0.52;
+            // Smooth anti-aliased 2x2 Twill Motorsport Carbon Fiber weave (eliminates high-frequency moire shimmer)
+            vec2 cUv = (vUv * 64.0) + vec2(vLocalPos.x + vLocalPos.z, vLocalPos.y) * 48.0;
+            float w1 = 0.5 + 0.5 * sin((cUv.x + cUv.y) * 1.5707963);
+            float w2 = 0.5 + 0.5 * sin((cUv.x - cUv.y) * 1.5707963);
+            float weave = mix(w1, 1.0 - w1, w2 * 0.65);
+            albedo = mix(vec3(0.052, 0.058, 0.068), vec3(0.110, 0.122, 0.138), weave * 0.58);
+            rough = mix(0.28, 0.42, weave); metal = 0.18; clearcoat = 0.50;
           } else if (mid == 2) {
             albedo = vec3(0.085, 0.095, 0.112); rough = 0.58; metal = 0.10;
           } else if (mid == 3) {
@@ -1386,7 +1388,7 @@
           vec3 lit = evalPBR(vWorldPos, N, V, tx.rgb, 0.28, 0.04, 0.98, 0.12, 0.92);
           lit += tx.rgb * 0.28;
           vec3 col = mix(lit, tx.rgb * 1.18, clamp(vEmissive, 0.0, 1.0));
-          fragColor = vec4(col, vAlphaCut > 0.5 ? tx.a : 1.0);
+          fragColor = vec4(col, vAlphaCut > 0.5 ? tx.a : 0.82);
         }
       `);
     }
@@ -1547,6 +1549,9 @@
       renderer.bindSharedPBRUniforms(dp.u, time);
       gl.enable(gl.BLEND);
       gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+      // Depth-bias decals, LCD cluster & OLED screens forward slightly to eliminate coplanar Z-fighting flicker
+      gl.enable(gl.POLYGON_OFFSET_FILL);
+      gl.polygonOffset(-1.5, -2.0);
 
       // Static console/tablet/gauge/mirror/cage decals
       gl.uniformMatrix4fv(dp.u.uModel, false, this._rootMat);
@@ -1568,6 +1573,7 @@
       gl.bindTexture(gl.TEXTURE_2D, this.oledTex);
       gl.bindVertexArray(this.wheelOledMesh.vao);
       gl.drawElements(gl.TRIANGLES, this.wheelOledMesh.count, this.wheelOledMesh.indexType, 0);
+      gl.disable(gl.POLYGON_OFFSET_FILL);
 
       // 3. Translucent Polycarbonate Left Sliding Window Pane
       gl.useProgram(sp.prog);

@@ -760,6 +760,7 @@
         }
 
         void main() {
+          if (uCockpit > 0.5 && vLocalPos.z < 0.72) discard;
           vec3 N = normalize(vNrm);
           vec3 V = normalize(uCamPos - vWorldPos);
           int mid = int(vMatId + 0.5);
@@ -956,14 +957,18 @@
     }
 
     reset() {
-      this.s = 38.0; this.lat = 0.0; this.speed = 35.2;
+      this.s = 38.0; this.lat = 0.0; this.speed = 32.0;
+      this.vLong = 32.0; this.vLat = 0.0; this.headingErr = 0.0;
       this.latVel = 0.0; this.yawRate = 0.0; this.slipAngle = 0.0;
       this.driftAngle = 0.0; this.steerInput = 0.0; this.wheelSpin = 0.0;
       this.bodyRoll = 0.0; this.bodyRollVel = 0.0;
       this.bodyPitch = 0.0; this.bodyPitchVel = 0.0;
       this.suspBounce = 0.0; this.suspVel = 0.0;
       this.wheelJounce = [0, 0, 0, 0]; this.wheelJounceVel = [0, 0, 0, 0];
-      this.weightShift = 0.0; this.gripFactor = 0.85; this.isBraking = false;
+      this.weightShift = 0.0; this.gripFactor = 0.88; this.isBraking = false;
+      this.understeer = 0.0; this.surfaceType = 'gravel'; this.driftVel = 0.0;
+      this.prevThrottleSmooth = 0.0; this.counterSteerActive = false;
+      this.wallImpactVel = 0.0; this.impactShake = 0.0; this.onVerge = false;
       this.brakeGlow = 0.0; this.backfireTimer = 0.0;
       this.pos = [0, 0, 0]; this.yaw = 0; this.pitch = 0; this.bank = 0;
       this.fwd = [0, 0, 1]; this.right = [-1, 0, 0];
@@ -987,19 +992,54 @@
       this.backfireEvent = false;
       this.perfectDriftEvent = false;
 
+      // Sync internal longitudinal speed if external probe/reset modified this.speed directly
+      if (!Number.isFinite(this.vLong) || Math.abs(this.speed - Math.hypot(this.vLong, this.vLat || 0)) > 2.5) {
+        this.vLong = Math.max(0, this.speed || 0);
+        this.vLat = 0.0;
+      }
+      if (!Number.isFinite(this.headingErr)) this.headingErr = 0.0;
+      this.impactShake = Math.max(0, (this.impactShake || 0) - clampedDt * 3.8);
+
       const userActive = Math.abs(input.steer) > 0.05 || input.throttle > 0.05 || input.brake > 0.05 || input.handbrake || input.boost;
       if (userActive) this.autoDemo = false;
 
       let throttle = input.throttle, brake = input.brake, steer = input.steer, handbrake = input.handbrake, wantBoost = input.boost;
 
+      // Sample upcoming curvature early for both autoDemo and Frenet dynamics
+      const lookStep = Math.max(5.0, Math.abs(this.vLong) * 0.28);
+      const spNext = track.sampleAtS(this.s + lookStep);
+      let roadCurv = 0, dPitchDs = 0;
+      if (spNext) {
+        let dy = spNext.yaw - sp.yaw;
+        while (dy > Math.PI) dy -= Math.PI * 2;
+        while (dy < -Math.PI) dy += Math.PI * 2;
+        roadCurv = dy / lookStep;
+        dPitchDs = ((spNext.pitch || 0) - (sp.pitch || 0)) / lookStep;
+      }
+      const spFar = track.sampleAtS(this.s + Math.max(18.0, Math.abs(this.vLong) * 0.85));
+      let farCurv = roadCurv;
+      if (spFar && spNext) {
+        let dyF = spFar.yaw - spNext.yaw;
+        while (dyF > Math.PI) dyF -= Math.PI * 2;
+        while (dyF < -Math.PI) dyF += Math.PI * 2;
+        farCurv = dyF / Math.max(10.0, Math.max(18.0, Math.abs(this.vLong) * 0.85) - lookStep);
+      }
+      const crestG = Math.max(-1.4, Math.min(1.4, dPitchDs * this.vLong * this.vLong * 0.024));
+      this.crestG = crestG;
+      this.roadCurv = roadCurv;
+
       if (this.autoDemo) {
-        const spAhead = track.sampleAtS(this.s + 18.0);
-        let dyaw = spAhead ? (spAhead.yaw - sp.yaw) : 0;
-        while (dyaw > Math.PI) dyaw -= Math.PI * 2;
-        while (dyaw < -Math.PI) dyaw += Math.PI * 2;
-        steer = Math.max(-0.85, Math.min(0.85, -dyaw * 2.5 - this.lat * 0.25));
-        throttle = this.speed < 36.2 ? 0.90 : 0.55;
-        handbrake = Math.abs(dyaw) > 0.16;
+        // Stanley / lookahead path tracker driving the real Frenet bicycle physics smoothly
+        const targetLat = Math.max(-1.4, Math.min(1.4, -roadCurv * 45.0));
+        const latErr = this.lat - targetLat;
+        const desiredHeading = Math.max(-0.42, Math.min(0.42, Math.atan2(latErr * 0.65, Math.max(9.0, this.vLong)) + roadCurv * 6.5));
+        const headDiff = this.headingErr - desiredHeading;
+        steer = Math.max(-0.92, Math.min(0.92, headDiff * 2.45 - roadCurv * 22.0));
+        const cornerSpdCap = Math.max(17.5, 36.5 - Math.max(Math.abs(roadCurv), Math.abs(farCurv)) * 780.0);
+        if (this.vLong > cornerSpdCap + 3.0) { throttle = 0.0; brake = Math.min(0.75, (this.vLong - cornerSpdCap) * 0.12); }
+        else if (this.vLong < cornerSpdCap) { throttle = 0.88; brake = 0.0; }
+        else { throttle = 0.35; brake = 0.0; }
+        handbrake = false;
       }
 
       if (this.driftHoldTimer > 0) {
@@ -1007,17 +1047,16 @@
         handbrake = true; steer = -0.85; throttle = 0.92;
       }
 
-      if (this.prevThrottle > 0.6 && throttle < 0.2 && this.speed > 22) this.backfireEvent = true;
+      if (this.prevThrottle > 0.6 && throttle < 0.2 && this.vLong > 20) this.backfireEvent = true;
       this.prevThrottle = throttle;
       this.isBraking = brake > 0.12 || handbrake;
       this.brakeGlow += ((this.isBraking ? 1.0 : 0.0) - this.brakeGlow) * Math.min(1, clampedDt * 12.0);
       if (this.backfireEvent) this.backfireTimer = 0.16;
       else this.backfireTimer = Math.max(0, this.backfireTimer - clampedDt);
 
-      // 1. Realistic Steering Actuator Latency + Speed-Sensitive Lock
-      const steerResp = Math.abs(steer) > Math.abs(this.steerInput) ? 6.8 : 9.8;
+      // 1. Weighted Mechanical Steering Actuator + Speed-Progressive Front Lock
+      const steerResp = Math.abs(steer) > Math.abs(this.steerInput) ? 7.2 : 10.4;
       this.steerInput += (steer - this.steerInput) * Math.min(1, clampedDt * steerResp);
-      const speedSteerScale = 1.0 / (1.0 + this.speed * 0.016);
 
       // Boost Economy: Stage mode rewards skill driving with boost; Free Cruise stays unlimited
       if (this.gameMode === 'cruise') {
@@ -1029,93 +1068,125 @@
           this.boost = Math.max(0.0, this.boost - 28.0 * clampedDt);
         } else {
           this.boosting = false;
-          if (!this.isBraking && this.speed > 18.0) {
+          if (!this.isBraking && this.vLong > 18.0) {
             this.boost = Math.min(100.0, this.boost + 1.8 * clampedDt);
           }
         }
       }
 
-      // 2. Biome-Specific Surface Grip & Hydroplaning / Mud Shoulder Detection
+      // 2. Three-Zone Surface Model (Main Road -> Loose Gravel Verge -> Guardrail Barrier)
       const segWet = sp.seg ? sp.seg.wet : 0.44;
       const tId = sp.seg ? (sp.seg.themeId || 0) : 0;
-      const biomeGrip = (tId === 1) ? 0.78 : (tId === 4 ? 0.87 : (tId === 5 ? 0.95 : 0.90));
-      const onShoulder = Math.abs(this.lat) > (PV.TRACK_CFG.ROAD_HALF_W - 1.45);
-      const puddleDrag = this.inPuddle ? (2.8 * this.puddleIntensity * (this.speed / 30.0)) : 0.0;
-      const shoulderDrag = onShoulder ? (4.2 * (this.speed / 28.0)) : 0.0;
-      const surfaceGrip = biomeGrip * (1.0 - segWet * 0.24) * (this.inPuddle ? 0.74 : 1.0) * (onShoulder ? 0.64 : 1.0);
+      const isTarmac = !!(sp.seg && (sp.seg.surfMode === 1 || sp.seg.surfMode === 2));
+      const baseMu = isTarmac ? 1.18 : (tId === 1 ? 0.78 : (tId === 2 || tId === 4 ? 0.92 : (tId === 5 ? 1.00 : 0.98)));
+      const paceB  = isTarmac ? 6.8  : (tId === 1 ? 4.1  : 5.3); // Cornering stiffness shape (higher = crisper turn-in bite)
+      const paceC  = isTarmac ? 1.38 : (tId === 1 ? 1.24 : 1.30);
+      const vergeThreshold = PV.TRACK_CFG.ROAD_HALF_W - 0.95;
+      const onShoulder = Math.abs(this.lat) > vergeThreshold;
+      this.onVerge = onShoulder;
+      const surfaceGrip = baseMu * (1.0 - segWet * 0.16) * (this.inPuddle ? 0.74 : 1.0) * (onShoulder ? 0.68 : 1.0);
       this.gripFactor = surfaceGrip;
+      this.surfaceType = this.inPuddle ? 'water' : (onShoulder ? 'mud' : (isTarmac ? 'tarmac' : (tId === 1 ? 'snow' : 'gravel')));
 
-      // 3. Longitudinal Dynamics + Real Rally Grade Gravity + Weight Transfer (Braking -> Nose Dive; Throttle -> Rear Squat)
-      const maxSpeed = this.boosting ? 56.0 : 40.5;
-      const driftScrub = Math.abs(this.driftAngle) * 5.2 * (this.speed / 30.0);
-      const gradeGravity = -9.81 * Math.sin(sp.pitch || 0) * 0.62;
-      const accel = (throttle * (this.boosting ? 24.5 : 16.8) * (0.72 + 0.28 * surfaceGrip))
-                  - brake * (21.5 * (0.65 + 0.35 * surfaceGrip))
-                  - (handbrake ? 3.8 : 0.0)
-                  - puddleDrag - shoulderDrag - driftScrub + gradeGravity;
-      const aeroDrag = 0.0072 * this.speed * this.speed + 1.05;
-      const longAccel = accel - aeroDrag * 0.25;
-      this.speed += longAccel * clampedDt;
-      if (this.autoDemo) {
-        const demoTarget = Math.max(29.0, Math.min(41.5, 35.5 - Math.sin(sp.pitch || 0) * 24.0));
-        this.speed += (demoTarget - this.speed) * clampedDt * 2.2;
-      } else {
-        this.speed = Math.max(0, Math.min(maxSpeed, this.speed));
+      // 3. Longitudinal Weight Transfer (Braking / Lift-Off -> Front Load; Hard Throttle -> Rear Squat)
+      const liftOff = Math.max(0.0, (this.prevThrottleSmooth || 0) - throttle);
+      this.prevThrottleSmooth = (this.prevThrottleSmooth || 0) + (throttle - (this.prevThrottleSmooth || 0)) * Math.min(1, clampedDt * 5.0);
+      const crestUnload = Math.max(0.0, -crestG * 0.34);
+      const targetShift = Math.max(-1.0, Math.min(1.0,
+        brake * 1.25 + (handbrake ? 0.45 : 0.0) + liftOff * 0.65 - throttle * 0.90 - Math.sin(sp.pitch || 0) * 0.85
+      ));
+      this.weightShift += (targetShift - this.weightShift) * Math.min(1, clampedDt * 8.2);
+
+      // 4. TRUE FRENET-FRAME 2D BICYCLE + PACEJKA-LITE TIRE DYNAMICS
+      //    (Zero crab-slide soap feel; real heading, tire slip, cornering drag & forgiving caster assist)
+      const mass = 1280.0;
+      const Iz = 1480.0;
+      const Lf = 1.32, Lr = 1.32;
+      const gAcc = 9.81;
+      const vertScale = Math.max(0.55, 1.0 - crestUnload * 0.42);
+      const staticLoad = mass * gAcc * 0.5 * vertScale;
+      const loadTransfer = mass * gAcc * 0.18 * this.weightShift * vertScale;
+      const loadF = Math.max(mass * 1.6, staticLoad + loadTransfer);
+      const loadR = Math.max(mass * 1.4, staticLoad - loadTransfer);
+
+      // Speed-sensitive front wheel steer angle delta (+delta = front wheels point LEFT in RH Y-Up)
+      const maxSteer = 0.60 / (1.0 + Math.abs(this.vLong) * 0.032);
+      const curSlip = Math.atan2(this.vLat, Math.max(4.0, Math.abs(this.vLong)));
+      // Natural self-aligning pneumatic caster assist (helps keyboard drivers hold & catch slides smoothly)
+      const casterAssist = (Math.abs(curSlip) > 0.08 && !this.autoDemo)
+        ? Math.max(-0.24, Math.min(0.24, -curSlip * 0.42))
+        : 0.0;
+      const delta = -this.steerInput * maxSteer + casterAssist * (1.0 - Math.min(0.55, Math.abs(this.steerInput) * 0.55));
+      const cosD = Math.cos(delta), sinD = Math.sin(delta);
+
+      // Front & rear axle slip angles (RH Y-Up: yawRate > 0 rotates LEFT -> front moves -right, rear moves +right)
+      const vDen = Math.max(4.5, Math.abs(this.vLong));
+      const lowSpdBlend = Math.min(1.0, Math.abs(this.vLong) / 3.2);
+      const vLatF = this.vLat - Lf * this.yawRate;
+      const vLatR = this.vLat + Lr * this.yawRate;
+      const alphaF = Math.atan2(vLatF, vDen) + delta;
+      const alphaR = Math.atan2(vLatR, vDen);
+
+      const pacejka = (a, B, C) => Math.sin(C * Math.atan(B * a));
+      const muF = surfaceGrip * (brake > 0.7 && Math.abs(this.vLong) > 16 ? 0.90 : 1.02);
+      const isCounterSteer = Math.abs(curSlip) > 0.10 && (this.steerInput * curSlip < -0.02);
+      this.counterSteerActive = isCounterSteer;
+      const rearMod = handbrake ? 0.25 : (isCounterSteer ? 1.06 : (1.0 - throttle * 0.14 - Math.max(0, this.weightShift) * 0.16));
+      const muR = Math.max(0.20, surfaceGrip * rearMod);
+
+      const FyF = -loadF * muF * pacejka(alphaF, paceB, paceC) * lowSpdBlend;
+      const FyR = -loadR * muR * pacejka(alphaR, paceB * 0.96, paceC) * lowSpdBlend;
+
+      // Measure front tire saturation (understeer telemetry)
+      const peakAlpha = 0.24;
+      this.understeer += (Math.max(0, Math.min(1, (Math.abs(alphaF) - peakAlpha) / 0.38)) - (this.understeer || 0)) * Math.min(1, clampedDt * 8.0);
+
+      // Real longitudinal forces: AWD torque curve, genuine engine braking + rolling/aero/verge/puddle/cornering drag
+      const maxSpeed = this.boosting ? 55.5 : 43.0;
+      const torqueCurve = 1.0 + 0.36 * Math.max(0.0, 1.0 - Math.abs(this.vLong) / 40.0);
+      const driveAccel = throttle * (this.boosting ? 25.5 : 19.2) * torqueCurve * (0.68 + 0.32 * surfaceGrip);
+      const brakeAccel = brake * 26.5 * (0.55 + 0.45 * surfaceGrip) + (handbrake ? 5.8 * (0.5 + 0.5 * surfaceGrip) : 0.0);
+      const engineBrake = (throttle < 0.08 && this.vLong > 1.5) ? (1.35 + this.vLong * 0.028) : 0.0;
+      const rollDrag = 0.48 + (onShoulder ? 4.4 : 0.0) + (this.inPuddle ? 3.0 * this.puddleIntensity : 0.0);
+      const aeroDrag = 0.0022 * this.vLong * Math.abs(this.vLong);
+      const gradeForce = gAcc * Math.sin(sp.pitch || 0) * 0.72;
+      const cornerInducedDrag = (Math.abs(FyF * sinD) * 0.45 + Math.abs(FyR * Math.sin(curSlip)) * 0.26) / mass;
+
+      const aLong = driveAccel - brakeAccel - engineBrake - rollDrag - aeroDrag - gradeForce - cornerInducedDrag - this.vLat * this.yawRate * 0.35;
+      const hydroTug = this.inPuddle ? Math.sin(this.s * 0.75) * 1.45 * this.puddleIntensity * lowSpdBlend : 0.0;
+      const vergeTug = onShoulder ? Math.sign(this.lat) * 1.25 * lowSpdBlend : 0.0;
+      const aLat = (FyF * cosD + FyR) / mass + this.vLong * this.yawRate + hydroTug + vergeTug;
+      const yawDamp = -this.yawRate * (1.05 + (isCounterSteer ? 0.75 : 0.0)) * Iz;
+      const yawAccel = (-FyF * Lf * cosD + FyR * Lr + yawDamp) / Iz;
+
+      this.vLong = Math.max(0.0, Math.min(maxSpeed, this.vLong + aLong * clampedDt));
+      this.vLat  = Math.max(-18.0, Math.min(18.0, this.vLat + aLat * clampedDt));
+      this.yawRate = Math.max(-3.2, Math.min(3.2, this.yawRate + yawAccel * clampedDt));
+      if (this.vLong < 0.8 && throttle < 0.05) {
+        this.vLat *= Math.max(0, 1.0 - clampedDt * 8.0);
+        this.yawRate *= Math.max(0, 1.0 - clampedDt * 8.0);
       }
 
-      // Longitudinal weight shift: +1 = heavy front load (braking), -1 = heavy rear squat (hard accel)
-      const targetShift = Math.max(-1.0, Math.min(1.0, (brake * 1.15 + (handbrake ? 0.35 : 0.0) - throttle * 0.85 - Math.sin(sp.pitch || 0) * 0.85)));
-      this.weightShift += (targetShift - this.weightShift) * Math.min(1, clampedDt * 7.2);
+      // Exact Frenet-frame integration along curved centerline
+      const cosH = Math.cos(this.headingErr), sinH = Math.sin(this.headingErr);
+      const denom = Math.max(0.42, 1.0 + roadCurv * this.lat);
+      const dsDt = (this.vLong * cosH + this.vLat * sinH) / denom;
+      const dLatDt = -this.vLong * sinH + this.vLat * cosH;
 
-      const lookStep = Math.max(4.0, this.speed * 0.25);
-      const spNext = track.sampleAtS(this.s + lookStep);
-      let roadCurv = 0, dPitchDs = 0;
-      if (spNext) {
-        let dy = spNext.yaw - sp.yaw;
-        while (dy > Math.PI) dy -= Math.PI * 2;
-        while (dy < -Math.PI) dy += Math.PI * 2;
-        roadCurv = dy / lookStep;
-        dPitchDs = ((spNext.pitch || 0) - (sp.pitch || 0)) / lookStep;
-      }
-      // Vertical crest / dip G-load (negative on camelback crest -> suspension unloads; positive in valley dip -> compresses!)
-      const crestG = Math.max(-1.4, Math.min(1.4, dPitchDs * this.speed * this.speed * 0.022));
-      this.crestG = crestG;
-      this.roadCurv = roadCurv;
-
-      // 4. Slip-Angle, Trail-Brake Weight Transfer & Counter-Steer Stabilized Rally Drift Physics
-      const spdNorm = Math.min(1.0, this.speed / 15.0);
-      const frontBite = 1.0 + Math.max(0, this.weightShift) * 0.38;
-      const isCounterSteer = Math.abs(this.driftAngle) > 0.14 && (this.steerInput * this.driftAngle < -0.02);
-      const rearGrip = surfaceGrip * (handbrake ? 0.38 : (isCounterSteer ? 0.96 : (1.0 - throttle * 0.18)));
-      const hydroTug = this.inPuddle ? Math.sin(this.s * 0.75) * 0.09 * this.puddleIntensity * spdNorm : 0.0;
-      const yawGain = handbrake ? 2.55 : (isCounterSteer ? 1.12 : 1.56);
-      const desiredYawRate = (-this.steerInput * speedSteerScale * yawGain * frontBite + hydroTug) * spdNorm;
-      const yawStiff = handbrake ? 4.2 : (isCounterSteer ? 7.6 : (6.0 * (0.65 + 0.35 * rearGrip)));
-      this.yawRate += (desiredYawRate - this.yawRate) * Math.min(1, clampedDt * yawStiff);
-      const snowSlide = (tId === 1) ? 1.15 : 1.0;
-      const targetDrift = Math.max(-0.64, Math.min(0.64, this.yawRate * (handbrake ? 0.34 : 0.23) * snowSlide / Math.max(0.42, rearGrip)));
-      const driftRate = handbrake ? 4.6 : (isCounterSteer ? 3.2 : 5.4);
-      this.driftAngle += (targetDrift - this.driftAngle) * Math.min(1, clampedDt * driftRate);
-      this.slipAngle = this.driftAngle;
-
-      // 5. Lateral Velocity & Centrifugal Cornering Inertia
-      if (this.autoDemo) {
-        const targetLat = Math.max(-1.6, Math.min(1.6, -roadCurv * 65.0));
-        this.lat += (targetLat - this.lat) * Math.min(1, clampedDt * 3.2);
-        this.latVel = (targetLat - this.lat) * 2.4;
-      } else {
-        const centrifugal = roadCurv * this.speed * this.speed * 0.024;
-        const steerLatForce = this.steerInput * speedSteerScale * 13.8 * frontBite * spdNorm;
-        const latGripDamp = (3.4 + 3.2 * surfaceGrip) * (handbrake ? 0.58 : 1.0);
-        const latAcc = (steerLatForce + centrifugal) * (0.55 + 0.45 * surfaceGrip) - this.latVel * latGripDamp;
-        this.latVel += latAcc * clampedDt;
-        this.latVel = Math.max(-12.5, Math.min(12.5, this.latVel));
-        this.lat += this.latVel * clampedDt;
+      const dsStep = Math.max(0.0, dsDt * clampedDt);
+      this.s += dsStep;
+      this.lat += dLatDt * clampedDt;
+      this.latVel = dLatDt;
+      this.headingErr += this.yawRate * clampedDt - roadCurv * dsStep;
+      // Keep car oriented forward along the stage (±68 deg envelope prevents backwards lockups)
+      if (Math.abs(this.headingErr) > 1.18) {
+        this.headingErr = Math.sign(this.headingErr) * 1.18;
+        this.yawRate *= 0.45;
       }
 
-      // Strict Yaw-Rotated OBB Collision Clamp (AC-2: guarantees ZERO clipping into bridge trusses, guardrails, or hillsides at any drift angle!)
-      const absDriftObb = Math.abs(this.driftAngle);
-      const obbHalfLat = 1.14 * Math.cos(absDriftObb) + 2.24 * Math.sin(absDriftObb);
+      // 5. ZONE 3: TRUE OBB BARRIER COLLISION (Normal Impact Impulse, Scrape Friction & Heading Deflection)
+      const absHeadObb = Math.abs(this.headingErr);
+      const obbHalfLat = 1.14 * Math.cos(absHeadObb) + 2.24 * Math.sin(absHeadObb);
       const isBridgeSeg = sp.seg && sp.seg.surfMode === 1;
       const isTunnelSeg = sp.seg && sp.seg.surfMode === 2;
       const wallClearance = isBridgeSeg ? (PV.TRACK_CFG.ROAD_HALF_W + 0.50)
@@ -1125,19 +1196,52 @@
       this.maxLatAllowed = maxLat;
       this.obbHalfLat = obbHalfLat;
       if (Math.abs(this.lat) > maxLat) {
+        const wallSide = Math.sign(this.lat); // +1 = right barrier, -1 = left barrier
         const pen = Math.abs(this.lat) - maxLat;
-        this.lat = Math.sign(this.lat) * maxLat;
-        this.latVel = -Math.sign(this.lat) * Math.min(3.0, Math.abs(this.latVel) * 0.35 + pen * 4.0);
-        this.suspVel += 1.2; // Chassis embankment impact jolt
-        this.speed = Math.max(14.0, this.speed * (1.0 - 0.55 * clampedDt));
-        if (pen > 0.04 || Math.abs(this.latVel) > 1.8) {
-          this.wallHitEvent = true;
-          this.lostBankPts = Math.round(this.driftBank * this.driftCombo);
+        this.lat = wallSide * maxLat;
+
+        const vS = this.vLong * cosH + this.vLat * sinH;
+        const vLatRoad = -this.vLong * sinH + this.vLat * cosH;
+        const vNormal = vLatRoad * wallSide; // > 0 means impacting into barrier
+
+        // Deflect nose smoothly back along barrier tangent when angled into the wall
+        if (this.headingErr * wallSide < 0) {
+          this.headingErr *= Math.max(0.35, 1.0 - clampedDt * 9.5);
         }
+        const cosH2 = Math.cos(this.headingErr), sinH2 = Math.sin(this.headingErr);
+
+        let vSNew = Math.max(0.0, vS - (7.5 + Math.max(0, vNormal) * 1.8) * clampedDt);
+        let vLatNew = vLatRoad;
+        if (vNormal > 0.25) {
+          // Real impact energy dissipation (NO 14 m/s free wall-riding floor!)
+          const lossFrac = Math.min(0.30, vNormal * 0.038);
+          vSNew = Math.max(0.0, vSNew * (1.0 - lossFrac) - vNormal * 0.28);
+          vLatNew = -wallSide * Math.min(4.2, vNormal * 0.28 + pen * 2.5);
+          this.yawRate = wallSide * Math.min(1.6, vNormal * 0.18);
+          this.suspVel += Math.min(0.35, 0.08 + vNormal * 0.04);
+          this.bodyRollVel += -wallSide * Math.min(1.4, 0.35 + vNormal * 0.16);
+          if (vNormal > 1.4 || pen > 0.06) {
+            this.wallImpactVel = Math.max(this.wallImpactVel || 0, vNormal);
+            this.impactShake = Math.min(1.0, (this.impactShake || 0) + Math.min(0.85, vNormal * 0.11));
+            this.wallHitEvent = true;
+            this.lostBankPts = Math.round(this.driftBank * this.driftCombo);
+          }
+        } else {
+          vLatNew = -wallSide * Math.min(1.2, pen * 2.0);
+        }
+
+        // Reconstruct body-frame velocity from post-collision road-frame velocity
+        this.vLong = Math.max(0.0, vSNew * cosH2 - vLatNew * sinH2);
+        this.vLat  = vSNew * sinH2 + vLatNew * cosH2;
+        this.latVel = vLatNew;
         this.driftCombo = 1.0; this.driftBank = 0; this._driftGrace = 0;
       }
 
-      this.s += this.speed * Math.cos(this.driftAngle * 0.65) * clampedDt;
+      // Unified speed & true chassis slip angle
+      this.speed = Math.hypot(this.vLong, this.vLat);
+      this.slipAngle = Math.atan2(this.vLat, Math.max(4.0, this.vLong));
+      // driftAngle = true chassis slip angle (drives spray, audio tire roar & drift scoring authentically!)
+      this.driftAngle = this.slipAngle;
 
       if (this.s >= this.nextCheckpointS) {
         this.checkpoints++; this.nextCheckpointS += 400.0;
@@ -1146,13 +1250,13 @@
       }
 
       const absDrift = Math.abs(this.driftAngle);
-      if (absDrift > 0.14 && this.speed > 14.0) {
-        const pts = absDrift * this.speed * 5.2 * clampedDt;
+      if (absDrift > 0.14 && this.speed > 13.0) {
+        const pts = absDrift * this.speed * 5.6 * clampedDt;
         const prevBank = this.driftBank;
         this.driftBank += pts;
-        this._driftGrace = 0.45;
+        this._driftGrace = 0.50;
         if (prevBank < 450 && this.driftBank >= 450) this.perfectDriftEvent = true;
-        this.driftCombo = Math.min(5.0, this.driftCombo + clampedDt * 0.42);
+        this.driftCombo = Math.min(5.0, this.driftCombo + clampedDt * 0.45);
         this.boost = Math.min(100.0, this.boost + absDrift * clampedDt * 18.0);
       } else {
         if (this._driftGrace > 0) {
@@ -1171,12 +1275,12 @@
       const spNow = track.sampleAtS(this.s);
       if (!spNow) return;
       const bankY = Math.sin(spNow.bank) * this.lat;
-      // True 4-Wheel Exact Road Surface Grounding (ZERO tire sinking into mud/puddles or unintended launching!)
+      // True 4-Wheel Exact Road Surface Grounding using true chassis headingErr!
       const halfWB = 1.32, halfTW = 0.88;
-      const cDrift = Math.cos(this.driftAngle), sDrift = Math.sin(this.driftAngle);
+      const cHead = Math.cos(this.headingErr), sHead = Math.sin(this.headingErr);
       const sampleW = (lx, lz) => {
-        const ds = lz * cDrift - lx * sDrift;
-        const dLat = lx * cDrift + lz * sDrift;
+        const ds = lz * cHead - lx * sHead;
+        const dLat = lx * cHead + lz * sHead;
         return track.sampleRoadSurfaceY ? track.sampleRoadSurfaceY(this.s + ds, this.lat + dLat) : (spNow.pos[1] + bankY);
       };
       const yFL = sampleW(-halfTW,  halfWB), yFR = sampleW(halfTW,  halfWB);
@@ -1190,7 +1294,7 @@
       this.pos[0] = spNow.pos[0] + spNow.right[0] * this.lat;
       this.pos[1] = groundedY;
       this.pos[2] = spNow.pos[2] + spNow.right[2] * this.lat;
-      this.yaw = spNow.yaw + this.driftAngle;
+      this.yaw = spNow.yaw + this.headingErr;
       this.pitch = spNow.pitch * 0.55 + roadPitch * 0.45;
       this.bank  = spNow.bank  * 0.55 + roadRoll  * 0.45;
 

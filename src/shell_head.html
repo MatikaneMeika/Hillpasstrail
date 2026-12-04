@@ -88,15 +88,20 @@
   .cp-flag { display: inline-flex; align-items: center; color: #0b0d11; }
   .cp-arrow { width: 20px; height: 20px; background: #0b0d11; color: #f5f3ee; display: grid; place-items: center; }
 
-  /* Minimalist Manga On-Screen Rally Pace Note Signpost */
+  /* Minimalist Manga On-Screen Dual-Stage Rally Pace Note Signpost */
+  .pace-row {
+    display: flex; align-items: stretch; gap: 8px;
+    pointer-events: none;
+  }
   #paceBanner {
+    position: relative;
     transform: skewX(-10deg) translateY(-6px);
     display: flex; align-items: stretch; gap: 0;
     background: #0b0d11; color: #f5f3ee;
     border: 2.5px solid #0b0d11;
     box-shadow: 5px 5px 0 #0b0d11;
     opacity: 0; pointer-events: none;
-    transition: opacity 0.18s ease, transform 0.20s cubic-bezier(0.22, 1, 0.36, 1);
+    transition: opacity 0.16s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
     overflow: hidden;
   }
   #paceBanner.visible {
@@ -104,8 +109,12 @@
     transform: skewX(-10deg) translateY(0);
   }
   #paceBanner.hidden-opt { display: none !important; }
+  #paceBanner.overspeed {
+    border-color: #e52521;
+    box-shadow: 5px 5px 0 #e52521;
+  }
   .pace-icon-box {
-    width: 44px; min-height: 40px; display: grid; place-items: center;
+    width: 44px; min-height: 42px; display: grid; place-items: center;
     background: #ff6b18; color: #0b0d11;
     border-right: 2.5px solid #0b0d11;
   }
@@ -118,7 +127,7 @@
 
   .pace-body {
     display: flex; align-items: center; gap: 10px;
-    padding: 4px 12px 4px 10px;
+    padding: 4px 12px 6px 10px;
     background-color: #f5f3ee;
     background-image:
       linear-gradient(rgba(11, 13, 17, 0.05) 1px, transparent 1px),
@@ -130,12 +139,57 @@
   .pace-text-col { display: flex; flex-direction: column; line-height: 1.05; }
   .pace-call { font-size: 15px; font-weight: 900; font-style: italic; letter-spacing: 0.8px; color: #0b0d11; white-space: nowrap; }
   .pace-mod { font-size: 9.5px; font-weight: 900; letter-spacing: 1px; color: #ff6b18; text-transform: uppercase; margin-top: 2px; white-space: nowrap; }
+  #paceBanner.overspeed .pace-mod { color: #e52521; }
   .pace-mod:empty { display: none; }
   .pace-dist {
     padding: 3px 7px; background: #0b0d11; color: #f5f3ee;
     font-size: 11.5px; font-weight: 900; font-variant-numeric: tabular-nums;
     letter-spacing: 0.6px; white-space: nowrap;
   }
+  #paceBanner.overspeed .pace-dist { background: #e52521; color: #ffffff; }
+  .pace-prog-wrap {
+    position: absolute; left: 44px; right: 0; bottom: 0; height: 3.5px;
+    background: rgba(11, 13, 17, 0.16);
+  }
+  #paceProgFill {
+    width: 0%; height: 100%; background: #ff6b18;
+    transition: width 0.08s linear, background-color 0.12s ease;
+  }
+  #paceBanner[data-sev="danger"] #paceProgFill,
+  #paceBanner.overspeed #paceProgFill { background: #e52521; }
+  #paceBanner[data-sev="hazard"] #paceProgFill { background: #2684ff; }
+
+  #paceNextCard {
+    transform: skewX(-10deg) translateY(-6px);
+    display: flex; align-items: center; gap: 7px;
+    padding: 4px 10px 4px 8px;
+    background-color: #0b0d11;
+    background-image:
+      linear-gradient(rgba(245, 243, 238, 0.045) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(245, 243, 238, 0.045) 1px, transparent 1px);
+    background-size: 12px 12px;
+    color: #f5f3ee;
+    border: 2.5px solid #f5f3ee;
+    box-shadow: 4px 4px 0 #090b0f;
+    opacity: 0; pointer-events: none;
+    transition: opacity 0.16s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  #paceNextCard.visible { opacity: 0.96; transform: skewX(-10deg) translateY(0); }
+  #paceNextCard.hidden-opt { display: none !important; }
+  #paceNextCard > * { transform: skewX(10deg); }
+  .pace-next-ico {
+    width: 24px; height: 24px; display: grid; place-items: center;
+    background: rgba(245, 243, 238, 0.12); color: #f5f3ee;
+    border: 1.5px solid rgba(245, 243, 238, 0.35);
+  }
+  #paceNextCard[data-sev="danger"] .pace-next-ico { background: #e52521; border-color: #e52521; color: #ffffff; }
+  #paceNextCard[data-sev="sharp"]  .pace-next-ico { background: #ff6b18; border-color: #ff6b18; color: #0b0d11; }
+  #paceNextCard[data-sev="hazard"] .pace-next-ico { background: #2684ff; border-color: #2684ff; color: #ffffff; }
+  .pace-next-ico > svg { width: 17px; height: 17px; display: block; }
+  .pace-next-txt { display: flex; flex-direction: column; line-height: 1.05; }
+  .pace-next-tag { font-size: 8.5px; font-weight: 900; letter-spacing: 1px; color: #ff6b18; }
+  .pace-next-call { font-size: 12px; font-weight: 900; font-style: italic; letter-spacing: 0.5px; color: #ffffff; white-space: nowrap; }
+  @media (max-width: 680px) { #paceNextCard { display: none !important; } }
 
   .boost-box {
     width: 224px; padding: 8px 14px 9px;
@@ -151,6 +205,116 @@
   .bseg.on { background: #f5f3ee; border-color: #ffffff; }
   .boost-foot { display: flex; justify-content: flex-end; align-items: center; gap: 5px; margin-top: 4px; font-size: 11.5px; font-weight: 900; letter-spacing: 0.8px; color: #f5f3ee; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .boost-bolt { color: #ff6b18; display: inline-flex; align-items: center; }
+
+  /* Manga Editorial Car Radio FM Head-Unit (matches BOOST 224px stack) */
+  #radioDeck {
+    position: relative; width: 224px; padding: 7px 12px 7px;
+    background-color: #0b0d11;
+    background-image:
+      linear-gradient(rgba(245, 243, 238, 0.045) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(245, 243, 238, 0.045) 1px, transparent 1px);
+    background-size: 12px 12px;
+    border: 2.5px solid #f5f3ee;
+    box-shadow: 5px 5px 0 #090b0f;
+    transform: skewX(-10deg);
+    pointer-events: auto;
+    transition: border-color 0.14s ease, box-shadow 0.14s ease, opacity 0.16s ease;
+  }
+  #radioDeck.is-tuning {
+    border-color: #ff6b18;
+    box-shadow: 5px 5px 0 #ff6b18;
+  }
+  #radioDeck.is-off {
+    padding: 5px 12px;
+    border-color: rgba(245, 243, 238, 0.55);
+    opacity: 0.84;
+  }
+  .radio-inner { transform: skewX(10deg); display: flex; flex-direction: column; gap: 5px; }
+  .radio-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .radio-pwr {
+    cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
+    padding: 2px 6px; background: #ff6b18; color: #0b0d11;
+    border: 1.5px solid #0b0d11; font-size: 9.5px; font-weight: 900; letter-spacing: 0.8px;
+    transition: background 0.10s, color 0.10s;
+  }
+  #radioDeck.is-off .radio-pwr { background: rgba(245, 243, 238, 0.14); color: #f5f3ee; border-color: rgba(245, 243, 238, 0.45); }
+  .radio-pwr:hover { background: #ffffff; color: #0b0d11; }
+  .radio-freq-wrap { display: flex; align-items: baseline; gap: 3px; font-variant-numeric: tabular-nums; }
+  .radio-freq { font-size: 15px; font-weight: 900; font-style: italic; letter-spacing: 0.2px; color: #ffffff; line-height: 1; }
+  #radioDeck.is-off .radio-freq { font-size: 11px; color: #aeb6c0; font-style: normal; }
+  .radio-mhz { font-size: 8.5px; font-weight: 900; color: #ff6b18; letter-spacing: 0.6px; }
+  #radioDeck.is-off .radio-mhz { display: none; }
+  .radio-lock {
+    width: 6px; height: 6px; border-radius: 50%; margin-left: 2px; align-self: center;
+    background: #3ee0f5; box-shadow: 0 0 6px #3ee0f5;
+    transition: background 0.12s, box-shadow 0.12s;
+  }
+  #radioDeck.is-tuning .radio-lock { background: #ff6b18; box-shadow: 0 0 8px #ff6b18; animation: radioBlink 0.14s steps(2, end) infinite; }
+  #radioDeck.is-off .radio-lock { background: #5a6370; box-shadow: none; }
+  .radio-nav { display: flex; align-items: center; gap: 3px; }
+  .radio-btn {
+    cursor: pointer; width: 20px; height: 20px; display: grid; place-items: center;
+    background: #f5f3ee; color: #0b0d11; border: 1.5px solid #0b0d11;
+    transition: background 0.10s, color 0.10s;
+  }
+  .radio-btn:hover { background: #ff6b18; color: #0b0d11; }
+  #radioDeck.is-off .radio-nav { display: none; }
+  .radio-dial {
+    position: relative; height: 18px; overflow: hidden;
+    background: #141820; border: 1.5px solid rgba(245, 243, 238, 0.34);
+  }
+  #radioDeck.is-off .radio-dial, #radioDeck.is-off .radio-foot { display: none; }
+  .radio-ticks {
+    position: absolute; inset: 0;
+    background-image:
+      repeating-linear-gradient(90deg, rgba(245, 243, 238, 0.55) 0 1px, transparent 1px 16px),
+      repeating-linear-gradient(90deg, rgba(245, 243, 238, 0.22) 0 1px, transparent 1px 4px);
+    background-size: 100% 8px, 100% 4px;
+    background-position: 0 0, 0 0;
+    background-repeat: no-repeat;
+  }
+  .radio-scale-nums {
+    position: absolute; left: 4px; right: 4px; bottom: 1px;
+    display: flex; justify-content: space-between;
+    font-size: 7.5px; font-weight: 900; letter-spacing: 0.4px;
+    color: rgba(245, 243, 238, 0.58); font-variant-numeric: tabular-nums;
+  }
+  #radioNeedle {
+    position: absolute; top: 0; bottom: 0; left: 10%; width: 2.5px;
+    background: #ff6b18; box-shadow: 0 0 6px #ff6b18;
+    transform: translateX(-50%);
+    transition: left 0.34s cubic-bezier(0.22, 1.32, 0.36, 1);
+  }
+  .radio-static {
+    position: absolute; inset: 0; opacity: 0; pointer-events: none;
+    background:
+      repeating-linear-gradient(90deg, rgba(255, 107, 24, 0.42) 0 2px, rgba(62, 224, 245, 0.28) 2px 4px, transparent 4px 7px);
+  }
+  #radioDeck.is-tuning .radio-static { opacity: 1; animation: radioStaticSweep 0.32s linear infinite; }
+  .radio-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .radio-st-col { display: flex; flex-direction: column; min-width: 0; line-height: 1.05; }
+  .radio-station { font-size: 10.5px; font-weight: 900; font-style: italic; letter-spacing: 0.7px; color: #f5f3ee; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .radio-genre { font-size: 8px; font-weight: 800; letter-spacing: 0.7px; color: #aeb6c0; text-transform: uppercase; white-space: nowrap; }
+  .radio-eq { display: flex; align-items: flex-end; gap: 2px; height: 14px; flex: 0 0 auto; }
+  .radio-eq i {
+    display: block; width: 3px; height: 25%;
+    background: linear-gradient(to top, #ff6b18 0%, #3ee0f5 100%);
+    transition: height 0.08s linear;
+  }
+  @keyframes radioStaticSweep {
+    0% { background-position: 0 0; opacity: 0.85; }
+    50% { background-position: 28px 0; opacity: 0.45; }
+    100% { background-position: 56px 0; opacity: 0.85; }
+  }
+  @keyframes radioBlink { 0%, 100% { opacity: 1; } 50% { opacity: 0.2; } }
+  @media (max-width: 920px), (max-height: 520px) {
+    #radioDeck { width: 176px; padding: 5px 9px; }
+    .radio-freq { font-size: 13px; }
+  }
+  @media (max-width: 680px) {
+    #radioDeck { width: 148px; padding: 4px 8px; }
+    .radio-dial { display: none; }
+  }
 
   #fpsBadge {
     display: flex; align-items: center; gap: 7px; padding: 5px 11px;
@@ -709,19 +873,33 @@
       </span>
     </div>
 
-    <!-- Minimalist Manga On-Screen Rally Pace Note Signpost -->
-    <div id="paceBanner" data-sev="medium" aria-live="polite">
-      <div class="pace-icon-box" id="paceIconBox">
-        <svg id="paceArrowSvg" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="square" stroke-linejoin="miter">
-          <path d="M18 30 V10 M11 16 L18 8 L25 16"/>
-        </svg>
-      </div>
-      <div class="pace-body">
-        <div class="pace-text-col">
-          <span class="pace-call" id="paceCall">4 RIGHT</span>
-          <span class="pace-mod" id="paceMod"></span>
+    <!-- Minimalist Manga On-Screen Dual-Stage Rally Pace Note Signpost -->
+    <div class="pace-row">
+      <div id="paceBanner" data-sev="medium" aria-live="polite">
+        <div class="pace-icon-box" id="paceIconBox">
+          <svg id="paceArrowSvg" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="square" stroke-linejoin="miter">
+            <path d="M18 30 V10 M11 16 L18 8 L25 16"/>
+          </svg>
         </div>
-        <span class="pace-dist" id="paceDist">90m</span>
+        <div class="pace-body">
+          <div class="pace-text-col">
+            <span class="pace-call" id="paceCall">4 RIGHT</span>
+            <span class="pace-mod" id="paceMod"></span>
+          </div>
+          <span class="pace-dist" id="paceDist">90m</span>
+        </div>
+        <div class="pace-prog-wrap"><div id="paceProgFill"></div></div>
+      </div>
+      <div id="paceNextCard" data-sev="medium" aria-hidden="true">
+        <div class="pace-next-ico">
+          <svg id="paceNextSvg" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="square" stroke-linejoin="miter">
+            <path d="M18 30 V10 M11 16 L18 8 L25 16"/>
+          </svg>
+        </div>
+        <div class="pace-next-txt">
+          <span class="pace-next-tag" id="paceNextTag">NEXT</span>
+          <span class="pace-next-call" id="paceNextCall">3L • 60m</span>
+        </div>
       </div>
     </div>
   </div>
@@ -744,6 +922,48 @@
           <span class="boost-bolt" aria-hidden="true">
             <svg class="ico-svg sm" viewBox="0 0 24 24" fill="currentColor"><polygon points="13,2 4,14 11,14 10,22 20,10 13,10"/></svg>
           </span>
+        </div>
+      </div>
+    </div>
+    <!-- Manga Editorial Car Stereo FM Radio Deck -->
+    <div id="radioDeck" aria-label="Car Radio">
+      <div class="radio-inner">
+        <div class="radio-top">
+          <button class="radio-pwr" id="radioPwrBtn" title="Car Radio [B]">
+            <svg class="ico-svg sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="square">
+              <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/>
+              <path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.5 5.5a9.2 9.2 0 0 0 0 13M18.5 5.5a9.2 9.2 0 0 1 0 13"/>
+            </svg>
+            <span>FM</span>
+          </button>
+          <div class="radio-freq-wrap">
+            <span class="radio-freq" id="radioFreq">88.4</span>
+            <span class="radio-mhz">MHz</span>
+            <span class="radio-lock" id="radioLockDot"></span>
+          </div>
+          <div class="radio-nav">
+            <button class="radio-btn" id="radioPrevBtn" title="Prev Station [[]">
+              <svg class="ico-svg sm" viewBox="0 0 24 24" fill="currentColor"><polygon points="15,5 7,12 15,19"/></svg>
+            </button>
+            <button class="radio-btn" id="radioNextBtn" title="Next Station []]">
+              <svg class="ico-svg sm" viewBox="0 0 24 24" fill="currentColor"><polygon points="9,5 17,12 9,19"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="radio-dial" aria-hidden="true">
+          <div class="radio-ticks"></div>
+          <div class="radio-scale-nums"><span>88</span><span>94</span><span>101</span><span>108</span></div>
+          <div id="radioNeedle"></div>
+          <div class="radio-static"></div>
+        </div>
+        <div class="radio-foot">
+          <div class="radio-st-col">
+            <span class="radio-station" id="radioStation">PASSWAVE</span>
+            <span class="radio-genre" id="radioGenre">TOUGE SYNTH • 118 BPM</span>
+          </div>
+          <div class="radio-eq" id="radioEq" aria-hidden="true">
+            <i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+          </div>
         </div>
       </div>
     </div>
@@ -798,6 +1018,7 @@
       <div class="hints">
         <span><span class="kcap">SPACE</span> <span id="hintDrift">DRIFT</span></span>
         <span><span class="kcap">SHIFT</span> <span id="hintBoost">BOOST</span></span>
+        <span><span class="kcap">B</span> <span id="hintRadio">RADIO</span></span>
         <span><span class="kcap">V</span> <span id="hintView">VIEW</span></span>
         <span><span class="kcap">R</span> <span id="hintStage">NEW STAGE</span></span>
         <span><span class="kcap">ESC</span> <span id="hintPause">MENU</span></span>
@@ -1064,6 +1285,17 @@
               <input class="mg-slider" id="fhVoiceVol" type="range" min="0" max="100" value="72" />
               <span class="mg-val" id="fhVoiceVolVal">72%</span>
             </div>
+          </div>
+          <div class="mg-row">
+            <span class="mg-lbl" id="fhLblRadioVol">CAR RADIO BGM</span>
+            <div class="mg-slider-wrap">
+              <input class="mg-slider" id="fhRadioVol" type="range" min="0" max="100" value="72" />
+              <span class="mg-val" id="fhRadioVolVal">72%</span>
+            </div>
+          </div>
+          <div class="mg-row">
+            <span class="mg-lbl" id="lblOptRadio">FM RADIO POWER</span>
+            <button class="mg-toggle on" id="optRadioToggle">ON</button>
           </div>
           <div class="mg-row">
             <span class="mg-lbl" id="fhLblSpatial">SPATIAL REVERB &amp; CABIN</span>
